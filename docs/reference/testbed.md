@@ -219,11 +219,11 @@ Every connection accepts four common fields. Any other key is passed to the brok
 
 The protocol selects the broker that uses the connection:
 
-| Protocol                | Broker  | Library         |
-| ----------------------- | ------- | --------------- |
-| `ssh`                   | SSH     | scrapli         |
-| `netconf`               | NETCONF | scrapli-netconf |
-| `https`, `http`, `rest` | HTTP    | aiohttp         |
+| Protocol                | Broker  | Library                       |
+| ----------------------- | ------- | ----------------------------- |
+| `ssh`                   | SSH     | scrapli (preferred) or netmiko |
+| `netconf`               | NETCONF | scrapli-netconf               |
+| `https`, `http`, `rest` | HTTP    | aiohttp                       |
 
 When a device has several HTTP connections, the framework prefers `https`, then `http`, then `rest`.
 
@@ -231,7 +231,7 @@ If `credential` is omitted, `credentials.default` is used automatically.
 
 #### SSH Connection
 
-For CLI-based interaction via scrapli:
+For CLI-based interaction via scrapli (Linux/macOS, preferred) or netmiko (Windows, or when explicitly requested):
 
 ```yaml
 connections:
@@ -244,9 +244,20 @@ connections:
     auth_strict_key: false           # Optional: host key verification (scrapli default: true)
     timeout_socket: 30               # Optional: connection timeout
     timeout_ops: 60                  # Optional: operation timeout
+    ssh_transport: netmiko           # Optional: scrapli, netmiko, or auto (default)
 ```
 
-Options are passed through to the scrapli driver as keyword arguments, so any scrapli driver argument is accepted. The broker uses the `asyncssh` transport. Overriding `transport` with a synchronous transport such as `ssh2` fails, because the broker uses scrapli's async driver.
+The SSH broker supports two backends. When `ssh_transport` is `auto` (the default), it uses scrapli on Linux/macOS and netmiko on Windows. Set `ssh_transport: netmiko` or `ssh_transport: scrapli` to force a backend on any platform, for example to test the Windows path on a Mac:
+
+```yaml
+connections:
+  ssh:
+    protocol: ssh
+    host: 10.1.1.1
+    ssh_transport: netmiko            # Force Netmiko on macOS/Linux for testing
+```
+
+Scrapli-specific options are passed through to the scrapli driver as keyword arguments, so any scrapli driver argument is accepted. The Scrapli backend uses the `asyncssh` transport. Overriding `transport` with a synchronous transport such as `ssh2` fails, because that backend uses scrapli's async driver. Netmiko-specific options (e.g. `conn_timeout`, `banner_timeout`) are passed through to `ConnectHandler`. Options that only apply to one backend (e.g. `transport_options.asyncssh`) are ignored by the other.
 
 Options can also be nested under an `options:` mapping, which is flattened into the same set of options:
 
