@@ -1,0 +1,748 @@
+"""Tests for SSHBroker's Netmiko backend (ssh_transport: netmiko)."""
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from huginn.brokers import (
+    AuthenticationError,
+    CommandError,
+    ConfigurationError,
+    ConnectionConfig,
+    ConnectionError,
+    ConnectionHandle,
+    ConnectionState,
+    InvalidHandleError,
+    NotConnectedError,
+    SSHBroker,
+    TimeoutError,
+)
+
+
+@pytest.fixture
+def broker() -> SSHBroker:
+    """Create an SSHBroker instance for testing."""
+    return SSHBroker(broker_id="test-broker")
+
+
+@pytest.fixture
+def connection_config() -> ConnectionConfig:
+    """Create a ConnectionConfig requesting Netmiko."""
+    return ConnectionConfig(
+        device_name="router1",
+        host="192.168.1.1",
+        port=22,
+        os="nxos",
+        credentials={"username": "admin", "password": "secret"},
+        options={"ssh_transport": "netmiko"},
+    )
+
+
+@pytest.fixture
+def connection_handle() -> ConnectionHandle:
+    """Create a ConnectionHandle for testing."""
+    return ConnectionHandle(
+        broker_id="test-broker",
+        device_name="router1",
+        connection_type="ssh",
+        state=ConnectionState.CONNECTED,
+        metadata={"host": "192.168.1.1", "port": 22, "backend": "netmiko"},
+    )
+
+
+def _netmiko_config(
+    os: str = "nxos",
+    options: dict | None = None,
+    credentials: dict | None = None,
+) -> ConnectionConfig:
+    """Helper to build a config with ssh_transport: netmiko."""
+    opts = {"ssh_transport": "netmiko", **(options or {})}
+    return ConnectionConfig(
+        device_name="router1",
+        host="192.0.2.10",
+        port=22,
+        os=os,
+        credentials=credentials or {"username": "admin", "password": "secret"},
+        options=opts,
+    )
+
+
+class TestNetmikoTransportSelection:
+    """Backend selection via ssh_transport option."""
+
+    @pytest.mark.asyncio
+    async def test_explicit_netmiko_uses_netmiko_backend(self, broker: SSHBroker) -> None:  # noqa: E501
+        """ssh_transport: netmiko selects Netmiko even on non-Windows."""
+        config = _netmiko_config()
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            handle = await broker.connect(config)
+
+            mock_connect.assert_called_once()
+            assert handle.metadata["backend"] == "netmiko"
+            assert broker._backends["router1"] == "netmiko"
+
+    @pytest.mark.asyncio
+    async def test_explicit_scrapli_uses_scrapli_backend(self, broker: SSHBroker) -> None:  # noqa: E501
+        """ssh_transport: scrapli selects Scrapli even with Netmiko available."""
+        from unittest.mock import AsyncMock
+
+        config = ConnectionConfig(
+            device_name="router1",
+            host="192.0.2.10",
+            port=22,
+            os="nxos",
+            credentials={"username": "admin", "password": "secret"},
+            options={"ssh_transport": "scrapli"},
+        )
+        with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver_class.return_value = mock_driver
+
+            handle = await broker.connect(config)
+
+            mock_driver_class.assert_called_once()
+            assert handle.metadata["backend"] == "scrapli"
+
+    @pytest.mark.asyncio
+    async def test_auto_on_non_windows_prefers_scrapli(self, broker: SSHBroker) -> None:
+        """Auto (default) on Linux/macOS prefers Scrapli when available."""
+        from unittest.mock import AsyncMock
+
+        # No ssh_transport key -> auto
+        config = ConnectionConfig(
+            device_name="router1",
+            host="192.0.2.10",
+            port=22,
+            os="nxos",
+            credentials={"username": "admin", "password": "secret"},
+            options={},
+        )
+        # Pretend we are on Linux
+        with patch("huginn.brokers.ssh.sys") as mock_sys:
+            mock_sys.platform = "linux"
+            with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
+                mock_driver = AsyncMock()
+                mock_driver_class.return_value = mock_driver
+
+                handle = await broker.connect(config)
+
+                mock_driver_class.assert_called_once()
+                assert handle.metadata["backend"] == "scrapli"
+
+    @pytest.mark.asyncio
+    async def test_auto_on_windows_prefers_netmiko(self, broker: SSHBroker) -> None:
+        """Auto on Windows prefers Netmiko when available."""
+        config = ConnectionConfig(
+            device_name="router1",
+            host="192.0.2.10",
+            port=22,
+            os="nxos",
+            credentials={"username": "admin", "password": "secret"},
+            options={},
+        )
+        with patch("huginn.brokers.ssh.sys") as mock_sys:
+            mock_sys.platform = "win32"
+            with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+                mock_conn = MagicMock()
+                mock_connect.return_value = mock_conn
+
+                handle = await broker.connect(config)
+
+                mock_connect.assert_called_once()
+                assert handle.metadata["backend"] == "netmiko"
+
+    def test_invalid_ssh_transport_raises(self, broker: SSHBroker) -> None:
+        """Invalid ssh_transport value raises ConnectionError."""
+        with pytest.raises(ConnectionError, match="ssh_transport"):
+            broker._select_backend({"ssh_transport": "bogus"})
+
+    def test_valid_ssh_transport_values(self, broker: SSHBroker) -> None:
+        """All documented values are accepted (when backends available)."""
+        # scrapli should be available in test env
+        assert broker._select_backend({"ssh_transport": "scrapli"}) == "scrapli"
+        assert broker._select_backend({"ssh_transport": "netmiko"}) == "netmiko"
+        assert broker._select_backend({"ssh_transport": "auto"}) == "scrapli"
+        assert broker._select_backend({}) == "scrapli"
+
+
+class TestNetmikoPlatformMapping:
+    """OS mapping for Netmiko path."""
+
+    @pytest.mark.asyncio
+    async def test_aci_uses_cisco_nxos(self, broker: SSHBroker) -> None:
+        """os: aci maps to cisco_nxos for Netmiko too."""
+        config = _netmiko_config(os="aci")
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            handle = await broker.connect(config)
+
+            call_kwargs = mock_connect.call_args.kwargs
+            assert call_kwargs["device_type"] == "cisco_nxos"
+            assert handle.state == ConnectionState.CONNECTED
+
+    @pytest.mark.asyncio
+    async def test_iosxr_uses_cisco_xr(self, broker: SSHBroker) -> None:
+        """os: iosxr maps to cisco_xr (not cisco_iosxr)."""
+        config = _netmiko_config(os="iosxr")
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(config)
+
+            assert mock_connect.call_args.kwargs["device_type"] == "cisco_xr"
+
+    @pytest.mark.asyncio
+    async def test_missing_os_raises(self, broker: SSHBroker) -> None:
+        """Missing OS raises ConnectionError."""
+        config = _netmiko_config(os=None)  # type: ignore[arg-type]
+        # Need to actually set os=None in config
+        config = ConnectionConfig(
+            device_name="router1",
+            host="192.0.2.10",
+            port=22,
+            os=None,
+            credentials={"username": "admin", "password": "secret"},
+            options={"ssh_transport": "netmiko"},
+        )
+        with pytest.raises(ConnectionError, match="OS must be specified"):
+            await broker.connect(config)
+
+    @pytest.mark.asyncio
+    async def test_unsupported_os_raises(self, broker: SSHBroker) -> None:
+        """Unsupported OS raises ConnectionError."""
+        config = _netmiko_config(os="unsupported")
+        with pytest.raises(ConnectionError, match="Unsupported OS"):
+            await broker.connect(config)
+
+
+class TestNetmikoConnect:
+    """Connect via Netmiko."""
+
+    @pytest.mark.asyncio
+    async def test_connect_success(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Successful Netmiko connection."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            handle = await broker.connect(connection_config)
+
+            mock_connect.assert_called_once()
+            call_kwargs = mock_connect.call_args.kwargs
+            assert call_kwargs["host"] == "192.168.1.1"
+            assert call_kwargs["port"] == 22
+            assert call_kwargs["device_type"] == "cisco_nxos"
+            assert call_kwargs["username"] == "admin"
+            assert call_kwargs["password"] == "secret"
+            assert handle.broker_id == "test-broker"
+            assert handle.device_name == "router1"
+            assert handle.state == ConnectionState.CONNECTED
+
+    @pytest.mark.asyncio
+    async def test_connect_passes_credentials_and_options(self, broker: SSHBroker) -> None:  # noqa: E501
+        """Credentials and options are translated correctly."""
+        config = ConnectionConfig(
+            device_name="router1",
+            host="192.0.2.10",
+            port=22,
+            os="ios",
+            credentials={"username": "admin", "password": "secret", "private_key": "/tmp/key"},  # noqa: E501
+            options={"ssh_transport": "netmiko", "conn_timeout": 30},
+        )
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(config)
+
+            call_kwargs = mock_connect.call_args.kwargs
+            assert call_kwargs["key_file"] == "/tmp/key"
+            assert call_kwargs["use_keys"] is True
+            assert call_kwargs["conn_timeout"] == 30
+            # ssh_transport itself is not passed through
+            assert "ssh_transport" not in call_kwargs
+
+    @pytest.mark.asyncio
+    async def test_connect_auth_failure(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Netmiko auth failure maps to AuthenticationError."""
+        from netmiko.exceptions import NetmikoAuthenticationException
+
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_connect.side_effect = NetmikoAuthenticationException("auth failed")
+
+            with pytest.raises(AuthenticationError, match="Authentication failed"):
+                await broker.connect(connection_config)
+
+    @pytest.mark.asyncio
+    async def test_connect_timeout(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Netmiko timeout maps to TimeoutError."""
+        from netmiko.exceptions import NetmikoTimeoutException
+
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_connect.side_effect = NetmikoTimeoutException("timed out")
+
+            with pytest.raises(TimeoutError, match="timed out"):
+                await broker.connect(connection_config)
+
+    @pytest.mark.asyncio
+    async def test_connect_connection_failure(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Netmiko connection failure maps to ConnectionError."""
+        from netmiko.exceptions import ConnectionException
+
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_connect.side_effect = ConnectionException("refused")
+
+            with pytest.raises(ConnectionError, match="Connection failed"):
+                await broker.connect(connection_config)
+
+    @pytest.mark.asyncio
+    async def test_connect_filters_scrapli_only_options(self, broker: SSHBroker) -> None:  # noqa: E501
+        """Scrapli-only options like transport_options are dropped."""
+        config = ConnectionConfig(
+            device_name="router1",
+            host="192.0.2.10",
+            port=22,
+            os="nxos",
+            credentials={"username": "admin", "password": "secret"},
+            options={"ssh_transport": "netmiko", "transport_options": {"asyncssh": {"foo": "bar"}}},  # noqa: E501
+        )
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(config)
+
+            assert "transport_options" not in mock_connect.call_args.kwargs
+
+
+class TestNetmikoDisconnect:
+    """Disconnect via Netmiko."""
+
+    @pytest.mark.asyncio
+    async def test_disconnect(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Successful Netmiko disconnect."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.disconnect(connection_handle)
+
+            mock_conn.disconnect.assert_called_once()
+            assert "router1" not in broker._connections
+
+    @pytest.mark.asyncio
+    async def test_disconnect_invalid_handle(
+        self, broker: SSHBroker, connection_handle: ConnectionHandle
+    ) -> None:
+        """Disconnect with invalid handle raises."""
+        with pytest.raises(InvalidHandleError):
+            await broker.disconnect(connection_handle)
+
+
+class TestNetmikoIsAlive:
+    """is_alive via Netmiko."""
+
+    @pytest.mark.asyncio
+    async def test_is_alive_true(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """is_alive returns True for live Netmiko connection."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.is_alive.return_value = True
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.is_alive(connection_handle)
+
+            assert result is True
+
+    @pytest.mark.asyncio
+    async def test_is_alive_false(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """is_alive returns False for dead connection."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.is_alive.return_value = False
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.is_alive(connection_handle)
+
+            assert result is False
+
+    @pytest.mark.asyncio
+    async def test_is_alive_no_connection(
+        self, broker: SSHBroker, connection_handle: ConnectionHandle
+    ) -> None:
+        """is_alive returns False when not connected."""
+        result = await broker.is_alive(connection_handle)
+        assert result is False
+
+
+class TestNetmikoReconnect:
+    """Reconnect via Netmiko."""
+
+    @pytest.mark.asyncio
+    async def test_reconnect_success(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Reconnect with Netmiko."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            mock_connect.reset_mock()
+
+            new_handle = await broker.reconnect(connection_handle)
+
+            # Disconnect + new connect
+            mock_conn.disconnect.assert_called_once()
+            mock_connect.assert_called_once()
+            assert new_handle.device_name == connection_handle.device_name
+            assert new_handle.state == ConnectionState.CONNECTED
+
+    @pytest.mark.asyncio
+    async def test_reconnect_invalid_handle(
+        self, broker: SSHBroker, connection_handle: ConnectionHandle
+    ) -> None:
+        """Reconnect without stored config raises."""
+        with pytest.raises(InvalidHandleError):
+            await broker.reconnect(connection_handle)
+
+
+class TestNetmikoExecute:
+    """Execute via Netmiko."""
+
+    @pytest.mark.asyncio
+    async def test_execute_success(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Successful execute via Netmiko."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "Cisco IOS version 15.1"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.execute(connection_handle, "show version")
+
+            mock_conn.send_command.assert_called_once_with("show version")
+            assert result.output == "Cisco IOS version 15.1"
+            assert result.cached is False
+            assert result.elapsed_ms >= 0
+
+    @pytest.mark.asyncio
+    async def test_execute_not_connected(
+        self, broker: SSHBroker, connection_handle: ConnectionHandle
+    ) -> None:
+        """Execute without connection raises."""
+        with pytest.raises(NotConnectedError):
+            await broker.execute(connection_handle, "show version")
+
+    @pytest.mark.asyncio
+    async def test_execute_timeout(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Execute timeout via Netmiko raises TimeoutError."""
+        from netmiko.exceptions import ReadTimeout
+
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.side_effect = ReadTimeout("timed out")
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(TimeoutError):
+                await broker.execute(connection_handle, "show version")
+
+    @pytest.mark.asyncio
+    async def test_execute_command_error(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Execute failure via Netmiko raises CommandError."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.side_effect = RuntimeError("cmd failed")
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(CommandError):
+                await broker.execute(connection_handle, "show version")
+
+    @pytest.mark.asyncio
+    async def test_execute_translates_timeout_ops(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Scrapli's timeout_ops is translated to Netmiko's read_timeout."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "ok"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.execute(connection_handle, "show version", timeout_ops=30)
+
+            call_kwargs = mock_conn.send_command.call_args.kwargs
+            assert call_kwargs["read_timeout"] == 30
+            assert "timeout_ops" not in call_kwargs
+
+
+class TestNetmikoConfigure:
+    """Configure via Netmiko."""
+
+    @pytest.mark.asyncio
+    async def test_configure_success(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Successful configure via Netmiko."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_config_set.return_value = "config applied"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.configure(
+                connection_handle,
+                ["interface eth0", "ip address 10.0.0.1 255.255.255.0"],
+            )
+
+            mock_conn.send_config_set.assert_called_once()
+            assert result.output == "config applied"
+            assert result.cached is False
+
+    @pytest.mark.asyncio
+    async def test_configure_not_connected(
+        self, broker: SSHBroker, connection_handle: ConnectionHandle
+    ) -> None:
+        """Configure without connection raises."""
+        with pytest.raises(NotConnectedError):
+            await broker.configure(connection_handle, ["interface eth0"])
+
+    @pytest.mark.asyncio
+    async def test_configure_error(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Configure failure raises ConfigurationError."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_config_set.side_effect = RuntimeError("config failed")
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(ConfigurationError):
+                await broker.configure(connection_handle, ["interface eth0"])
+
+
+class TestNetmikoGetEdit:
+    """get/edit delegate to execute/configure."""
+
+    @pytest.mark.asyncio
+    async def test_get_delegates_to_execute(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Get delegates to execute for Netmiko too."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "Interface Status eth0: up"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.get(connection_handle, "show interfaces")
+
+            mock_conn.send_command.assert_called_once_with("show interfaces")
+            assert "Interface Status" in result.output
+
+    @pytest.mark.asyncio
+    async def test_edit_delegates_to_configure(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Edit parses and delegates to configure."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_config_set.return_value = "ok"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.edit(
+                connection_handle,
+                "interface eth0\nip address 10.0.0.1 255.255.255.0",
+            )
+
+            mock_conn.send_config_set.assert_called_once()
+            call_args = mock_conn.send_config_set.call_args[0][0]
+            assert call_args == ["interface eth0", "ip address 10.0.0.1 255.255.255.0"]
+            assert result.output == "ok"
+
+
+class TestNetmikoSendInteractive:
+    """send_interactive via Netmiko."""
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_success(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Interactive sequence via Netmiko concatenates outputs."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.side_effect = ["output1", "output2"]
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.send_interactive(
+                connection_handle,
+                [("cmd1", "prompt1"), ("cmd2", "prompt2")],
+            )
+
+            assert mock_conn.send_command.call_count == 2
+            assert result.output == "output1output2"
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_with_hidden_flag(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Hidden flag (password) is accepted and ignored gracefully."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "ok"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.send_interactive(
+                connection_handle,
+                [("enable", "Password:", True)],
+            )
+
+            assert mock_conn.send_command.called
+            assert result.output == "ok"
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_not_connected(
+        self, broker: SSHBroker, connection_handle: ConnectionHandle
+    ) -> None:
+        """Interactive without connection raises."""
+        with pytest.raises(NotConnectedError):
+            await broker.send_interactive(connection_handle, [("cmd", "prompt")])
+
+
+class TestNetmikoBackendMetadata:
+    """Backend is tracked per-device and survives reconnect."""
+
+    @pytest.mark.asyncio
+    async def test_metadata_backend_reflects_choice(self, broker: SSHBroker) -> None:
+        """Connection metadata includes backend name."""
+        config = _netmiko_config()
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_connect.return_value = mock_conn
+
+            handle = await broker.connect(config)
+
+            assert handle.metadata["backend"] == "netmiko"
+
+    @pytest.mark.asyncio
+    async def test_mixed_backends_coexist(self) -> None:
+        """Two devices can use different backends simultaneously."""
+        from unittest.mock import AsyncMock
+
+        b = SSHBroker(broker_id="mixed")
+
+        config_scrapli = ConnectionConfig(
+            device_name="r1",
+            host="192.0.2.10",
+            port=22,
+            os="nxos",
+            credentials={"username": "admin", "password": "secret"},
+            options={"ssh_transport": "scrapli"},
+        )
+        config_netmiko = ConnectionConfig(
+            device_name="r2",
+            host="192.0.2.11",
+            port=22,
+            os="nxos",
+            credentials={"username": "admin", "password": "secret"},
+            options={"ssh_transport": "netmiko"},
+        )
+
+        with patch("huginn.brokers.ssh.AsyncScrapli") as mock_scrapli:
+            mock_driver = AsyncMock()
+            mock_scrapli.return_value = mock_driver
+            h1 = await b.connect(config_scrapli)
+            assert h1.metadata["backend"] == "scrapli"
+            assert b._backends["r1"] == "scrapli"
+
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_netmiko:
+            mock_conn = MagicMock()
+            mock_netmiko.return_value = mock_conn
+            h2 = await b.connect(config_netmiko)
+            assert h2.metadata["backend"] == "netmiko"
+            assert b._backends["r2"] == "netmiko"
+
+        # Both still tracked
+        assert len(b._connections) == 2
+        assert b._backends["r1"] == "scrapli"
+        assert b._backends["r2"] == "netmiko"

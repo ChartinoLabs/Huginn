@@ -1,22 +1,37 @@
-"""SSH connection broker using Scrapli.
+"""SSH connection broker using Scrapli or Netmiko.
 
-This module provides an SSH broker implementation that uses Scrapli
-for device connectivity. It supports execute and configure operations.
+This module provides an SSH broker implementation that can use either Scrapli
+(``asyncssh`` transport, preferred on Linux/macOS) or Netmiko (Paramiko
+transport, preferred on Windows) for device connectivity. The backend is
+selected per-connection via the ``ssh_transport`` connection option or by
+platform auto-detection. When ``ssh_transport`` is not set (or is ``auto``),
+the broker uses Scrapli on non-Windows platforms and Netmiko on Windows.
+
+Both backends expose the same ``ConnectionBrokerProtocolV1`` surface so that
+jobs do not need to know which transport is in use.
 """
 
+import asyncio
+import sys
 import time
 import uuid
 from typing import Any
 
-from scrapli import AsyncScrapli
-from scrapli.driver.network import AsyncNetworkDriver
-from scrapli.exceptions import (
-    ScrapliConnectionNotOpened,
-    ScrapliTimeout,
+from huginn.brokers._netmiko_auth import (
+    SSH_TRANSPORT_OPTION,
+    VALID_SSH_TRANSPORTS,
+    build_netmiko_device_dict,
 )
-
-from huginn.brokers._scrapli_auth import build_auth_kwargs
-from huginn.brokers._scrapli_errors import translate_open_error
+from huginn.brokers._netmiko_errors import (
+    translate_netmiko_command_error,
+    translate_netmiko_open_error,
+)
+from huginn.brokers._ssh_platform import (
+    OS_TO_NETMIKO_DEVICE_TYPE,
+    OS_TO_SCRAPLI_PLATFORM,
+    get_netmiko_device_type,
+    get_scrapli_platform,
+)
 from huginn.brokers.exceptions import (
     CommandError,
     ConfigurationError,
@@ -32,38 +47,78 @@ from huginn.brokers.protocol import (
     ConnectionState,
 )
 
+# Re-export for backwards compatibility — tests and external code may import
+# OS_TO_SCRAPLI_PLATFORM from huginn.brokers.ssh.
+__all__ = ["SSHBroker", "OS_TO_SCRAPLI_PLATFORM", "OS_TO_NETMIKO_DEVICE_TYPE"]
+
 PROTOCOL_VERSION = 1
 
-# Mapping from testbed OS identifiers to Scrapli platform strings.
-# See: https://carlmontanari.github.io/scrapli/user_guide/project_details/#supported-platforms
-# TODO: Refactor to use OS enums from core inventory module when implemented.
-OS_TO_SCRAPLI_PLATFORM: dict[str, str] = {
-    "ios": "cisco_iosxe",
-    "iosxe": "cisco_iosxe",
-    "nxos": "cisco_nxos",
-    # ACI leaf and spine switches run an NX-OS-derived OS with an NX-OS-like CLI.
-    "aci": "cisco_nxos",
-    "iosxr": "cisco_iosxr",
-    "eos": "arista_eos",
-    "junos": "juniper_junos",
-}
+# ---------------------------------------------------------------------------
+# Optional imports — scrapli may be unavailable on Windows, netmiko may be
+# unavailable on minimal Linux installs. Guard so the module always imports.
+# ---------------------------------------------------------------------------
+try:
+    from scrapli import AsyncScrapli  # type: ignore[import-untyped]
+    from scrapli.driver.network import AsyncNetworkDriver  # type: ignore[import-untyped]
+    from scrapli.exceptions import ScrapliConnectionNotOpened, ScrapliTimeout  # type: ignore[import-untyped]
+
+    _SCRAPLI_AVAILABLE = True
+except ImportError:
+    AsyncScrapli = None  # type: ignore[assignment]
+    AsyncNetworkDriver = None  # type: ignore[assignment]
+    ScrapliConnectionNotOpened = Exception  # type: ignore[assignment]
+    ScrapliTimeout = Exception  # type: ignore[assignment]
+    _SCRAPLI_AVAILABLE = False
+
+try:
+    from huginn.brokers._scrapli_auth import build_auth_kwargs  # noqa: F401
+    from huginn.brokers._scrapli_errors import translate_open_error
+
+    _SCRAPLI_HELPERS_AVAILABLE = True
+except ImportError:
+    build_auth_kwargs = None  # type: ignore[assignment]
+    translate_open_error = None  # type: ignore[assignment]
+    _SCRAPLI_HELPERS_AVAILABLE = False
+
+try:
+    from netmiko import ConnectHandler  # type: ignore[import-untyped]
+
+    _NETMIKO_AVAILABLE = True
+except ImportError:
+    ConnectHandler = None  # type: ignore[assignment]
+    _NETMIKO_AVAILABLE = False
 
 
 class SSHBroker:
-    """SSH connection broker using Scrapli.
+    """SSH connection broker using Scrapli or Netmiko.
 
-    This broker manages SSH connections to network devices using
-    Scrapli's platform-aware drivers. It supports command execution
-    and configuration operations.
+    This broker manages SSH connections to network devices. It supports two
+    interchangeable backends:
 
-    The broker maps testbed OS identifiers to Scrapli platform strings:
-    - ios → cisco_iosxe
-    - iosxe → cisco_iosxe
-    - nxos → cisco_nxos
-    - aci → cisco_nxos (ACI leaf and spine switches)
-    - iosxr → cisco_iosxr
-    - eos → arista_eos
-    - junos → juniper_junos
+    * **Scrapli** (``asyncssh`` transport) — preferred on Linux/macOS, fully
+      async, best performance.
+    * **Netmiko** (Paramiko transport) — preferred on Windows, sync calls
+      wrapped in ``asyncio.to_thread`` so the broker's ``async`` API is
+      preserved.
+
+    Backend selection:
+
+    * ``ssh_transport: scrapli`` — always use Scrapli; fail if unavailable.
+    * ``ssh_transport: netmiko`` — always use Netmiko; fail if unavailable.
+    * ``ssh_transport: auto`` (or omitted) — use Netmiko on ``win32``, Scrapli
+      elsewhere; fall back to the other backend if the preferred one is not
+      installed.
+
+    The broker maps testbed OS identifiers to Scrapli platform strings and
+    Netmiko device_type strings:
+
+    * ios → cisco_iosxe (scrapli) / cisco_ios (netmiko)
+    * iosxe → cisco_iosxe / cisco_ios
+    * nxos → cisco_nxos / cisco_nxos
+    * aci → cisco_nxos / cisco_nxos (ACI leaf and spine switches)
+    * iosxr → cisco_iosxr / cisco_xr
+    * eos → arista_eos / arista_eos
+    * junos → juniper_junos / juniper
 
     Attributes:
         PROTOCOL_VERSION: The protocol version this broker implements.
@@ -79,8 +134,12 @@ class SSHBroker:
                       If not provided, a UUID will be generated.
         """
         self._broker_id = broker_id or str(uuid.uuid4())
-        self._connections: dict[str, AsyncNetworkDriver] = {}
+        # Connections hold either AsyncNetworkDriver (scrapli) or
+        # BaseConnection (netmiko). Typed as Any for compatibility.
+        self._connections: dict[str, Any] = {}
         self._configs: dict[str, ConnectionConfig] = {}
+        # Which backend each device is connected through.
+        self._backends: dict[str, str] = {}
 
     @property
     def name(self) -> str:
@@ -117,6 +176,10 @@ class SSHBroker:
             return kwargs.get("command")
         return None
 
+    # ------------------------------------------------------------------
+    # Platform helpers — exposed for tests / backwards compatibility.
+    # ------------------------------------------------------------------
+
     def _get_scrapli_platform(self, os: str | None) -> str:
         """Map testbed OS identifier to Scrapli platform string.
 
@@ -129,14 +192,89 @@ class SSHBroker:
         Raises:
             ConnectionError: If the OS is not provided or not supported.
         """
-        if os is None:
-            raise ConnectionError("OS must be specified in connection config")
+        return get_scrapli_platform(os)
 
-        platform = OS_TO_SCRAPLI_PLATFORM.get(os)
-        if platform is None:
-            supported = ", ".join(sorted(OS_TO_SCRAPLI_PLATFORM.keys()))
-            raise ConnectionError(f"Unsupported OS '{os}'. Supported: {supported}")
-        return platform
+    def _get_netmiko_device_type(self, os: str | None) -> str:
+        """Map testbed OS identifier to Netmiko device_type string.
+
+        Args:
+            os: The testbed OS identifier (e.g., "nxos", "iosxe").
+
+        Returns:
+            The Netmiko device_type string (e.g., "cisco_ios").
+
+        Raises:
+            ConnectionError: If the OS is not provided or not supported.
+        """
+        return get_netmiko_device_type(os)
+
+    # ------------------------------------------------------------------
+    # Backend selection
+    # ------------------------------------------------------------------
+
+    def _select_backend(self, options: dict[str, Any]) -> str:  # noqa: C901
+        """Decide which backend to use for a connection.
+
+        Args:
+            options: The connection options dict (from ``ConnectionConfig``).
+
+        Returns:
+            ``"scrapli"`` or ``"netmiko"``.
+
+        Raises:
+            ConnectionError: If the requested backend is not available or the
+                ``ssh_transport`` option is invalid.
+        """
+        requested = options.get(SSH_TRANSPORT_OPTION, "auto")
+        if requested not in VALID_SSH_TRANSPORTS:
+            raise ConnectionError(
+                f"Connection option '{SSH_TRANSPORT_OPTION}' must be one of "
+                f"{', '.join(sorted(VALID_SSH_TRANSPORTS))}, got {requested!r}"
+            )
+
+        if requested == "scrapli":
+            if not _SCRAPLI_AVAILABLE or not _SCRAPLI_HELPERS_AVAILABLE:
+                raise ConnectionError(
+                    "SSH transport 'scrapli' was requested but scrapli is not "
+                    "installed. Install with 'pip install scrapli[asyncssh]' or "
+                    "use ssh_transport: netmiko."
+                )
+            return "scrapli"
+
+        if requested == "netmiko":
+            if not _NETMIKO_AVAILABLE:
+                raise ConnectionError(
+                    "SSH transport 'netmiko' was requested but netmiko is not "
+                    "installed. Install with 'pip install netmiko' or "
+                    "use ssh_transport: auto."
+                )
+            return "netmiko"
+
+        # auto — prefer Netmiko on Windows, Scrapli elsewhere, with fallback.
+        if sys.platform.startswith("win"):
+            if _NETMIKO_AVAILABLE:
+                return "netmiko"
+            if _SCRAPLI_AVAILABLE and _SCRAPLI_HELPERS_AVAILABLE:
+                return "scrapli"
+            raise ConnectionError(
+                "No SSH transport available on Windows. Install netmiko "
+                "('pip install netmiko') or scrapli ('pip install scrapli[asyncssh]')."
+            )
+        else:
+            # Linux / macOS — prefer Scrapli.
+            if _SCRAPLI_AVAILABLE and _SCRAPLI_HELPERS_AVAILABLE:
+                return "scrapli"
+            if _NETMIKO_AVAILABLE:
+                return "netmiko"
+            raise ConnectionError(
+                "No SSH transport available. Install scrapli "
+                "('pip install scrapli[asyncssh]') or netmiko "
+                "('pip install netmiko')."
+            )
+
+    # ------------------------------------------------------------------
+    # Connection lifecycle
+    # ------------------------------------------------------------------
 
     async def connect(self, config: ConnectionConfig) -> ConnectionHandle:
         """Establish an SSH connection to a device.
@@ -152,6 +290,19 @@ class SSHBroker:
             AuthenticationError: If authentication fails.
             TimeoutError: If opening the connection times out.
         """
+        backend = self._select_backend(config.options)
+
+        if backend == "scrapli":
+            return await self._connect_scrapli(config)
+        else:
+            return await self._connect_netmiko(config)
+
+    async def _connect_scrapli(self, config: ConnectionConfig) -> ConnectionHandle:
+        """Connect via Scrapli (asyncssh)."""
+        assert _SCRAPLI_AVAILABLE and _SCRAPLI_HELPERS_AVAILABLE
+        assert build_auth_kwargs is not None
+        assert translate_open_error is not None
+
         platform = self._get_scrapli_platform(config.os)
 
         driver_kwargs: dict[str, Any] = {
@@ -161,9 +312,11 @@ class SSHBroker:
             "transport": "asyncssh",
         }
 
-        # Credentials and connection options; without a private key, asyncssh
-        # is told to offer no keys (see build_auth_kwargs).
-        driver_kwargs.update(build_auth_kwargs(config.credentials, config.options))
+        # Filter out ssh_transport itself so it does not leak to the driver.
+        filtered_options = {
+            k: v for k, v in config.options.items() if k != SSH_TRANSPORT_OPTION
+        }
+        driver_kwargs.update(build_auth_kwargs(config.credentials, filtered_options))
 
         driver = AsyncScrapli(**driver_kwargs)
 
@@ -174,13 +327,50 @@ class SSHBroker:
 
         self._connections[config.device_name] = driver
         self._configs[config.device_name] = config
+        self._backends[config.device_name] = "scrapli"
 
         return ConnectionHandle(
             broker_id=self._broker_id,
             device_name=config.device_name,
             connection_type=self.connection_type,
             state=ConnectionState.CONNECTED,
-            metadata={"host": config.host, "port": config.port},
+            metadata={"host": config.host, "port": config.port, "backend": "scrapli"},
+        )
+
+    async def _connect_netmiko(self, config: ConnectionConfig) -> ConnectionHandle:
+        """Connect via Netmiko (Paramiko) — blocking calls wrapped in to_thread."""
+        assert _NETMIKO_AVAILABLE
+        assert ConnectHandler is not None
+
+        device_type = self._get_netmiko_device_type(config.os)
+
+        # build_netmiko_device_dict handles ssh_transport, use_default_keys,
+        # auth_strict_key translation, and dropping Scrapli-only keys.
+        device = build_netmiko_device_dict(
+            host=config.host,
+            port=config.port,
+            device_type=device_type,
+            credentials=config.credentials,
+            options=config.options,
+        )
+
+        try:
+            # Netmiko's ConnectHandler is blocking — run in thread pool so we
+            # do not block the event loop.
+            conn = await asyncio.to_thread(ConnectHandler, **device)
+        except Exception as e:
+            raise translate_netmiko_open_error(e, host=config.host) from e
+
+        self._connections[config.device_name] = conn
+        self._configs[config.device_name] = config
+        self._backends[config.device_name] = "netmiko"
+
+        return ConnectionHandle(
+            broker_id=self._broker_id,
+            device_name=config.device_name,
+            connection_type=self.connection_type,
+            state=ConnectionState.CONNECTED,
+            metadata={"host": config.host, "port": config.port, "backend": "netmiko"},
         )
 
     async def disconnect(self, handle: ConnectionHandle) -> None:
@@ -197,11 +387,21 @@ class SSHBroker:
 
         driver = self._connections.pop(handle.device_name)
         self._configs.pop(handle.device_name, None)
-        try:
-            await driver.close()
-        except ScrapliConnectionNotOpened:
-            # Treat already-closed channels as successful teardown.
-            return
+        backend = self._backends.pop(handle.device_name, "scrapli")
+
+        if backend == "scrapli":
+            try:
+                await driver.close()
+            except ScrapliConnectionNotOpened:
+                # Treat already-closed channels as successful teardown.
+                return
+        else:
+            # Netmiko — sync disconnect; wrap in to_thread for consistency
+            # (disconnect is fast but may do I/O).
+            try:
+                await asyncio.to_thread(driver.disconnect)
+            except Exception:
+                pass  # nosec B110 - intentional: best-effort cleanup
 
     async def is_alive(self, handle: ConnectionHandle) -> bool:
         """Check if a connection is still alive.
@@ -216,7 +416,14 @@ class SSHBroker:
             return False
 
         driver = self._connections[handle.device_name]
-        return driver.isalive()
+        if self._backends.get(handle.device_name) == "netmiko":
+            # Netmiko's is_alive is sync and non-blocking (checks transport).
+            try:
+                return driver.is_alive()
+            except Exception:
+                return False
+        else:
+            return driver.isalive()
 
     async def reconnect(self, handle: ConnectionHandle) -> ConnectionHandle:
         """Reconnect an existing connection.
@@ -236,13 +443,21 @@ class SSHBroker:
 
         if handle.device_name in self._connections:
             driver = self._connections.pop(handle.device_name)
+            backend = self._backends.pop(handle.device_name, "scrapli")
             try:
-                await driver.close()
+                if backend == "scrapli":
+                    await driver.close()
+                else:
+                    await asyncio.to_thread(driver.disconnect)
             except Exception:
                 pass  # nosec B110 - intentional: best-effort cleanup during reconnect
 
         config = self._configs[handle.device_name]
         return await self.connect(config)
+
+    # ------------------------------------------------------------------
+    # Operations — dispatched by backend
+    # ------------------------------------------------------------------
 
     async def execute(
         self,
@@ -268,8 +483,18 @@ class SSHBroker:
         if handle.device_name not in self._connections:
             raise NotConnectedError(f"Not connected to {handle.device_name}")
 
-        driver = self._connections[handle.device_name]
+        backend = self._backends.get(handle.device_name, "scrapli")
+        if backend == "netmiko":
+            return await self._execute_netmiko(handle, command, **kwargs)
+        return await self._execute_scrapli(handle, command, **kwargs)
 
+    async def _execute_scrapli(
+        self,
+        handle: ConnectionHandle,
+        command: str,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        driver = self._connections[handle.device_name]
         start_time = time.monotonic()
         try:
             response = await driver.send_command(command, **kwargs)
@@ -285,6 +510,36 @@ class SSHBroker:
             cached=False,
         )
 
+    async def _execute_netmiko(
+        self,
+        handle: ConnectionHandle,
+        command: str,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        driver = self._connections[handle.device_name]
+        # Map Scrapli's timeout_ops to Netmiko's read_timeout for compat.
+        if "timeout_ops" in kwargs and "read_timeout" not in kwargs:
+            kwargs = dict(kwargs)
+            kwargs["read_timeout"] = kwargs.pop("timeout_ops")
+
+        start_time = time.monotonic()
+        try:
+            output = await asyncio.to_thread(driver.send_command, command, **kwargs)
+        except Exception as e:
+            # Distinguish timeout from other failures.
+            if e.__class__.__name__ in ("ReadTimeout", "ReadException"):
+                raise TimeoutError(
+                    f"Command timed out on {handle.device_name}: {e}"
+                ) from e
+            raise translate_netmiko_command_error(e, host=handle.device_name) from e
+        elapsed_ms = (time.monotonic() - start_time) * 1000
+
+        return CommandResult(
+            output=output,
+            elapsed_ms=elapsed_ms,
+            cached=False,
+        )
+
     async def send_interactive(
         self,
         handle: ConnectionHandle,
@@ -293,14 +548,15 @@ class SSHBroker:
     ) -> CommandResult:
         """Execute an interactive command sequence on the device.
 
-        Uses Scrapli's ``send_interactive`` to handle commands that prompt
-        for confirmation or other input.
+        Uses Scrapli's ``send_interactive`` or Netmiko's ``send_command``
+        with expect_string per step.
 
         Args:
             handle: The connection handle.
             interact_events: List of (input, expected_prompt) or
                 (input, expected_prompt, hidden) tuples.
-            **kwargs: Additional options passed to Scrapli's send_interactive.
+            **kwargs: Additional options passed to the driver's interactive
+                method.
 
         Returns:
             The command result with combined output and timing.
@@ -308,8 +564,20 @@ class SSHBroker:
         if handle.device_name not in self._connections:
             raise NotConnectedError(f"Not connected to {handle.device_name}")
 
-        driver = self._connections[handle.device_name]
+        backend = self._backends.get(handle.device_name, "scrapli")
+        if backend == "netmiko":
+            return await self._send_interactive_netmiko(
+                handle, interact_events, **kwargs
+            )
+        return await self._send_interactive_scrapli(handle, interact_events, **kwargs)
 
+    async def _send_interactive_scrapli(
+        self,
+        handle: ConnectionHandle,
+        interact_events: list[tuple[str, str]] | list[tuple[str, str, bool]],
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        driver = self._connections[handle.device_name]
         start_time = time.monotonic()
         try:
             response = await driver.send_interactive(
@@ -327,6 +595,53 @@ class SSHBroker:
 
         return CommandResult(
             output=response.result,
+            elapsed_ms=elapsed_ms,
+            cached=False,
+        )
+
+    async def _send_interactive_netmiko(
+        self,
+        handle: ConnectionHandle,
+        interact_events: list[tuple[str, str]] | list[tuple[str, str, bool]],
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        """Emulate Scrapli's send_interactive with Netmiko.
+
+        Each ``(input, expect)`` tuple is sent as a ``send_command`` with
+        ``expect_string``. ``hidden`` (third element, for passwords) is ignored
+        because Netmiko does not have a direct equivalent — output is still
+        captured.
+        """
+        driver = self._connections[handle.device_name]
+        start_time = time.monotonic()
+        combined = ""
+        try:
+            for event in interact_events:
+                if len(event) == 2:
+                    cmd, expect = event  # type: ignore[misc]
+                else:
+                    cmd, expect, _hidden = event  # type: ignore[misc]
+                chunk = await asyncio.to_thread(
+                    driver.send_command,
+                    cmd,
+                    expect_string=expect,
+                    strip_prompt=False,
+                    strip_command=False,
+                    **kwargs,
+                )
+                combined += chunk
+        except Exception as e:
+            if e.__class__.__name__ == "ReadTimeout":
+                raise TimeoutError(
+                    f"Interactive command timed out on {handle.device_name}: {e}"
+                ) from e
+            raise CommandError(
+                f"Interactive command failed on {handle.device_name}: {e}"
+            ) from e
+        elapsed_ms = (time.monotonic() - start_time) * 1000
+
+        return CommandResult(
+            output=combined,
             elapsed_ms=elapsed_ms,
             cached=False,
         )
@@ -354,8 +669,18 @@ class SSHBroker:
         if handle.device_name not in self._connections:
             raise NotConnectedError(f"Not connected to {handle.device_name}")
 
-        driver = self._connections[handle.device_name]
+        backend = self._backends.get(handle.device_name, "scrapli")
+        if backend == "netmiko":
+            return await self._configure_netmiko(handle, commands, **kwargs)
+        return await self._configure_scrapli(handle, commands, **kwargs)
 
+    async def _configure_scrapli(
+        self,
+        handle: ConnectionHandle,
+        commands: list[str],
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        driver = self._connections[handle.device_name]
         start_time = time.monotonic()
         try:
             response = await driver.send_configs(commands, **kwargs)
@@ -373,6 +698,37 @@ class SSHBroker:
 
         return CommandResult(
             output=combined_output,
+            elapsed_ms=elapsed_ms,
+            cached=False,
+        )
+
+    async def _configure_netmiko(
+        self,
+        handle: ConnectionHandle,
+        commands: list[str],
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        driver = self._connections[handle.device_name]
+        # Translate Scrapli's timeout_ops to Netmiko's read_timeout.
+        if "timeout_ops" in kwargs and "read_timeout" not in kwargs:
+            kwargs = dict(kwargs)
+            kwargs["read_timeout"] = kwargs.pop("timeout_ops")
+
+        start_time = time.monotonic()
+        try:
+            output = await asyncio.to_thread(driver.send_config_set, commands, **kwargs)
+        except Exception as e:
+            if e.__class__.__name__ == "ReadTimeout":
+                raise TimeoutError(
+                    f"Configuration timed out on {handle.device_name}: {e}"
+                ) from e
+            raise translate_netmiko_command_error(
+                e, host=handle.device_name, kind="Configuration"
+            ) from e
+        elapsed_ms = (time.monotonic() - start_time) * 1000
+
+        return CommandResult(
+            output=output,
             elapsed_ms=elapsed_ms,
             cached=False,
         )
