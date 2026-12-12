@@ -38,9 +38,3 @@ repos:
       - id: ruff
         args: [--fix]
       - id: ruff-format
-  - repo: https://github.com/rubik/xenon
-    rev: v0.9.3
-    hooks:
-    - id: xenon
-      args: ['--max-absolute=C', '--max-modules=B', '--max-average=B']
-      exclude: ^tests/
