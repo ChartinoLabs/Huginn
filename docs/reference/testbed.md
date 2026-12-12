@@ -257,7 +257,7 @@ connections:
     ssh_transport: netmiko            # Force Netmiko on macOS/Linux for testing
 ```
 
-Scrapli-specific options are passed through to the scrapli driver as keyword arguments, so any scrapli driver argument is accepted. The Scrapli backend uses the `asyncssh` transport. Overriding `transport` with a synchronous transport such as `ssh2` fails, because that backend uses scrapli's async driver. Netmiko-specific options (e.g. `conn_timeout`, `banner_timeout`) are passed through to `ConnectHandler`. Options that only apply to one backend (e.g. `transport_options.asyncssh`) are ignored by the other.
+Scrapli-specific options are passed through to the scrapli driver as keyword arguments, so any scrapli driver argument is accepted. The Scrapli backend uses the `asyncssh` transport. Overriding `transport` with a synchronous transport such as `ssh2` fails, because that backend uses scrapli's async driver. Netmiko-specific options (e.g. `conn_timeout`, `banner_timeout`) are passed through to `ConnectHandler`. On Netmiko, `timeout_socket` sets `conn_timeout` and `timeout_ops` sets `read_timeout_override`, unless you set those directly. Options that only apply to one backend (e.g. `transport_options.asyncssh`) are ignored by the other.
 
 Options can also be nested under an `options:` mapping, which is flattened into the same set of options:
 

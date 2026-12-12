@@ -30,6 +30,12 @@ USE_DEFAULT_KEYS_OPTION = "use_default_keys"
 SSH_TRANSPORT_OPTION = "ssh_transport"
 VALID_SSH_TRANSPORTS = frozenset({"auto", "scrapli", "netmiko"})
 
+# Scrapli timeout options and their Netmiko equivalents.
+_TIMEOUT_OPTIONS = {
+    "timeout_socket": "conn_timeout",
+    "timeout_ops": "read_timeout_override",
+}
+
 
 def _translate_host_key_options(options: dict[str, Any]) -> None:
     """Translate host key settings on a copy, keeping explicit Netmiko options."""
@@ -157,8 +163,13 @@ def build_netmiko_device_dict(
     passthrough.pop("transport_options", None)
     passthrough.pop("ssh_config_file", None)
 
+    # Translate Scrapli's timeouts; an explicit Netmiko option wins.
+    for scrapli_name, netmiko_name in _TIMEOUT_OPTIONS.items():
+        if scrapli_name in passthrough:
+            passthrough.setdefault(netmiko_name, passthrough.pop(scrapli_name))
+
     # Remaining options are passed through to ConnectHandler. This includes
-    # timeout-related keys (timeout, conn_timeout, auth_timeout,
+    # timeout-related keys (conn_timeout, auth_timeout,
     # banner_timeout) and any future Netmiko options. Unknown keys will be
     # caught by ConnectHandler/Paramiko at connect time.
     device.update(passthrough)

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from netmiko import ConnectHandler
 
 from huginn.brokers import ConnectionError
 from huginn.brokers._netmiko_auth import build_netmiko_device_dict
@@ -211,3 +212,18 @@ class TestBuildNetmikoDeviceDict:
 
         assert d["ssh_strict"] is True
         assert str(path) in caplog.text
+
+    def test_scrapli_timeouts_are_translated(self) -> None:
+        """Netmiko accepts the timeouts shown in the testbed reference."""
+        d = _device(PASSWORD_ONLY, {"timeout_socket": 30, "timeout_ops": 60})
+
+        driver = ConnectHandler(**d, auto_connect=False)
+        assert driver.conn_timeout == 30
+        assert driver.read_timeout_override == 60
+
+    def test_explicit_netmiko_timeout_wins(self) -> None:
+        """A native Netmiko option takes precedence over the Scrapli name."""
+        d = _device(PASSWORD_ONLY, {"timeout_socket": 30, "conn_timeout": 5})
+
+        assert d["conn_timeout"] == 5
+        assert "timeout_socket" not in d
