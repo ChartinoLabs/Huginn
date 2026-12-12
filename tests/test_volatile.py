@@ -730,6 +730,11 @@ def test_operator_failure_message_mentions_operator(tmp_path: Path) -> None:
 # -- parse_duration_seconds --------------------------------------------------
 
 
+_DAY = 86400
+_WEEK = 7 * _DAY
+_YEAR = 365 * _DAY
+
+
 @pytest.mark.parametrize(
     "duration, expected",
     [
@@ -742,6 +747,20 @@ def test_operator_failure_message_mentions_operator(tmp_path: Path) -> None:
             "3 weeks, 4 days, 5 hours, 6 minutes, 7 seconds",
             3 * 604800 + 4 * 86400 + 5 * 3600 + 6 * 60 + 7,
         ),
+        ("1 year", _YEAR),
+        ("1 year, 0 weeks, 1 day, 2 hours, 1 minute", _YEAR + _DAY + 2 * 3600 + 60),
+        (
+            "1 years, 2 weeks, 3 days, 4 hours, 5 minutes",
+            _YEAR + 2 * _WEEK + 3 * _DAY + 4 * 3600 + 5 * 60,
+        ),
+        (
+            "2 years, 51 weeks, 5 days, 11 hours, 1 minute",
+            2 * _YEAR + 51 * _WEEK + 5 * _DAY + 11 * 3600 + 60,
+        ),
+        (
+            "6 years, 2 weeks, 13 hours, 31 minutes",
+            6 * _YEAR + 2 * _WEEK + 13 * 3600 + 31 * 60,
+        ),
     ],
 )
 def test_parse_duration_verbose_forms(duration: str, expected: int) -> None:
@@ -751,9 +770,14 @@ def test_parse_duration_verbose_forms(duration: str, expected: int) -> None:
     assert parse_duration_seconds(duration) == expected
 
 
-_DAY = 86400
-_WEEK = 7 * _DAY
-_YEAR = 365 * _DAY
+def test_parse_duration_increases_across_year_boundary() -> None:
+    """Cisco-style uptime keeps increasing across a year boundary."""
+    from huginn import parse_duration_seconds
+
+    prior = parse_duration_seconds("52 weeks, 0 days")
+    current = parse_duration_seconds("1 year, 0 weeks, 0 days")
+
+    assert prior < current
 
 
 @pytest.mark.parametrize(
@@ -788,6 +812,7 @@ _YEAR = 365 * _DAY
         ("01:02:03", 3723),
         ("2d03:04:05", 2 * _DAY + 3 * 3600 + 4 * 60 + 5),
         ("29w5d 22:42:36", 29 * _WEEK + 5 * _DAY + 22 * 3600 + 42 * 60 + 36),
+        ("1y2d03:04:05", _YEAR + 2 * _DAY + 3 * 3600 + 4 * 60 + 5),
         ("  3d12h  ", 3 * _DAY + 12 * 3600),
     ],
 )
@@ -812,9 +837,11 @@ def test_parse_duration_compact_forms(duration: str, expected: int) -> None:
         ("2 days, 2:38:49", 2 * _DAY + 2 * 3600 + 38 * 60 + 49),
         ("68 days, 0:11:28", 68 * _DAY + 11 * 60 + 28),
         ("1 day, 0:11:28", _DAY + 11 * 60 + 28),
+        ("1 year, 3 days, 2:38:49", _YEAR + 3 * _DAY + 2 * 3600 + 38 * 60 + 49),
         # N day(s), HH:MM from Junos ``show system uptime`` is hours:minutes
         ("154 days, 19:16", 154 * _DAY + 19 * 3600 + 16 * 60),
         ("1 day, 19:16", _DAY + 19 * 3600 + 16 * 60),
+        ("2 years, 1 day, 19:16", 2 * _YEAR + _DAY + 19 * 3600 + 16 * 60),
         # Three fields remain HH:MM:SS
         ("0:00:16", 16),
     ],
