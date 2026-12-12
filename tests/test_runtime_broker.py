@@ -3,7 +3,7 @@
 import asyncio
 import errno
 import logging
-import runpy
+import subprocess
 import sys
 from dataclasses import dataclass
 from typing import cast
@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiohttp import ClientConnectionError, ServerDisconnectedError, ServerTimeoutError
+from asyncssh import ConnectionLost
 from netmiko.exceptions import ReadTimeout, WriteException
 from scrapli.exceptions import ScrapliConnectionError
 
@@ -843,18 +844,26 @@ async def test_loss_during_liveness_check_reconnects_before_edit() -> None:
 
 
 @pytest.mark.parametrize(
-    "missing",
-    ["scrapli.exceptions", "asyncssh", "netmiko.exceptions", "paramiko.ssh_exception"],
+    "missing", ["scrapli.exceptions", "asyncssh", "netmiko.exceptions"]
 )
 def test_loss_detection_without_optional_backend(missing: str) -> None:
     """Missing SSH libraries must not break other transport checks."""
+    handle = MagicMock(connection_type="ssh", metadata={"backend": "netmiko"})
     with patch.dict(sys.modules, {missing: None}):
-        if missing == "paramiko.ssh_exception":
-            # Force Netmiko to import its Paramiko base classes again.
-            sys.modules.pop("netmiko.exceptions", None)
-        module = runpy.run_path(_connection_loss.__file__)
-    assert module["is_connection_loss"](ConnectionResetError())
-    assert not module["is_connection_loss"](OSError("Socket is closed"))
+        assert _connection_loss.is_connection_loss(ConnectionResetError())
+        assert not _connection_loss.is_connection_loss(OSError("Socket is closed"))
+        assert _connection_loss.needs_liveness_check(OSError("closed"), handle)
+
+
+def test_asyncssh_loss_is_detected() -> None:
+    """A dropped asyncssh connection counts as a lost connection."""
+    assert _connection_loss.is_connection_loss(ConnectionLost("lost"))
+
+
+def test_import_does_not_load_asyncssh() -> None:
+    """Importing asyncssh prints deprecation warnings with recent cryptography."""
+    code = "import sys, huginn; sys.exit('asyncssh' in sys.modules)"
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 @pytest.mark.asyncio
