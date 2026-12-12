@@ -1832,7 +1832,8 @@
 <h2 id="key-dependencies">Key dependencies<a class="headerlink" href="#key-dependencies" title="Permanent link">&para;</a></h2>
 <p>Huginn pulls in a small set of runtime dependencies automatically:</p>
 <ul>
-<li><strong>scrapli</strong> - async SSH transport for device connections</li>
+<li><strong>scrapli</strong> - async SSH transport for device connections (preferred on Linux/macOS)</li>
+<li><strong>netmiko</strong> - SSH transport for Windows via <code>huginn-framework[netmiko]</code> (also available on Linux/macOS with <code>ssh_transport: netmiko</code>)</li>
 <li><strong>scrapli-netconf</strong> - async NETCONF transport for device connections</li>
 <li><strong>aiohttp</strong> - async HTTP client for the HTTP broker</li>
 <li><strong>typer</strong> - CLI framework</li>

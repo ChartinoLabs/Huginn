@@ -1,0 +1,2983 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="A Python-native, async-first test automation framework for network infrastructure.">
+      
+      
+      
+        <link rel="canonical" href="https://chartinolabs.github.io/Huginn/investigations/netmiko-windows-support/">
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Investigation: Netmiko as Windows Fallback for the SSH Broker - Huginn</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#investigation-netmiko-as-windows-fallback-for-the-ssh-broker" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Huginn" class="md-header__button md-logo" aria-label="Huginn" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Huginn
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Investigation: Netmiko as Windows Fallback for the SSH Broker
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/ChartinoLabs/Huginn" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    ChartinoLabs/Huginn
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Huginn" class="md-nav__button md-logo" aria-label="Huginn" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Huginn
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/ChartinoLabs/Huginn" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    ChartinoLabs/Huginn
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/execution-modes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution Modes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/test-plan-structure/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test Plan Structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/archetypes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Job Archetypes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/reconciliation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reconciliation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/relearning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Re-learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/pruning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pruning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Authoring Jobs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Authoring Jobs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring/static-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Static Parameter Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring/volatile-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Volatile Parameter Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring/change/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Change Jobs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring/gate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gate Jobs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../authoring/unit-testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit Testing Jobs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/testbed/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testbed Schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/test-plan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test Plan Schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/context-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Context API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hook Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/reporting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reporting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/package-jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Package Jobs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/reconcile/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI - reconcile
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/relearn/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI - relearn
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/prune/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI - prune
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/catalog-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI - import
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Design
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/connection-broker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connection Broker Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/output-logging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Output and Logging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/volatile-parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Volatile Parameters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../design/future/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Future Considerations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../style/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Documentation Style Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-the-dependabot-pr-and-why-it-breaks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. The Dependabot PR and Why It Breaks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-does-scrapli-still-support-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Does Scrapli Still Support Windows?
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Does Scrapli Still Support Windows?">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-old-scrapli-pre-libscrapli-eg-2026220-yes-with-one-caveat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 Old scrapli (pre-libscrapli, e.g. 2026.2.20) - yes, with one caveat
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-new-scrapli-libscrapli-202610-no-it-does-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 New scrapli (libscrapli, &gt;=2026.10) - no, it does not
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-what-about-scrapli-netconf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 What about scrapli-netconf?
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-does-netmiko-support-windows-explicit-check" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Does Netmiko Support Windows? - Explicit Check
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Does Netmiko Support Windows? - Explicit Check">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-pypi-metadata-for-netmiko-480-current" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 PyPI metadata for netmiko 4.8.0 (current)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-paramiko-the-underlying-ssh-transport" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Paramiko (the underlying SSH transport)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#43-netmiko-codebase-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.3 Netmiko codebase search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#44-community-usage-signal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.4 Community usage signal
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-current-sshbroker-architecture-so-we-know-what-to-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Current SSHBroker Architecture (So We Know What to Change)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-what-adding-netmiko-on-windows-would-look-like" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. What Adding Netmiko on Windows Would Look Like
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6. What Adding Netmiko on Windows Would Look Like">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#61-design-principle-scrapli-preferred-netmiko-fallback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.1 Design Principle: Scrapli-Preferred, Netmiko-Fallback
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#62-option-analysis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.2 Option Analysis
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6.2 Option Analysis">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#option-a-single-sshbroker-with-runtime-backend-selection-recommended" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option A - Single SSHBroker with Runtime Backend Selection (recommended)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#option-b-two-brokers-two-entry-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option B - Two Brokers, Two Entry Points
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#option-c-external-huginn-broker-netmiko-plugin-today" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option C - External huginn-broker-netmiko Plugin Today
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#63-dependency-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.3 Dependency Management
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#64-technical-gaps-between-scrapli-and-netmiko" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4 Technical Gaps Between Scrapli and Netmiko
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6.4 Technical Gaps Between Scrapli and Netmiko">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#641-async-vs-sync-the-biggest-gap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4.1 Async vs Sync (the biggest gap)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#642-os-platform-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4.2 OS → Platform Mapping
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#643-auth-credentials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4.3 Auth / Credentials
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#644-error-translation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4.4 Error Translation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#645-operation-semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4.5 Operation Semantics
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#646-ssh-key-known-hosts-handling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.4.6 SSH Key &amp; Known Hosts Handling
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#65-proposed-file-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.5 Proposed File Layout
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#66-configuration-ux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.6 Configuration UX
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="6.6 Configuration UX">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#auto-detection-zero-config" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Auto-detection (zero-config)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#explicit-override" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit override
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#67-netconf-on-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.7 NETCONF on Windows
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#68-performance-and-concurrency" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.8 Performance and Concurrency
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#69-testing-strategy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6.9 Testing Strategy
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-risks-and-open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Risks and Open Questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-recommended-next-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Recommended Next Steps
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="8. Recommended Next Steps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#immediate-no-code-change-required" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Immediate (no code change required)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#proof-of-concept-pr-small-reversible" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proof-of-Concept PR (small, reversible)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#follow-up-tracks-separate-from-this-pr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow-up tracks (separate from this PR)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-appendix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Appendix
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9. Appendix">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#91-evidence-summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.1 Evidence Summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#92-file-references-in-this-document" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.2 File References in This Document
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#93-changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9.3 Changelog
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="investigation-netmiko-as-windows-fallback-for-the-ssh-broker">Investigation: Netmiko as Windows Fallback for the SSH Broker<a class="headerlink" href="#investigation-netmiko-as-windows-fallback-for-the-ssh-broker" title="Permanent link">&para;</a></h1>
+<p><strong>Date:</strong> 2026-12-09\
+<strong>Context:</strong> <a href="https://github.com/ChartinoLabs/Huginn/pull/362">Dependabot PR #362</a> - <code>scrapli[asyncssh]</code> bump to <code>&lt;2026.12</code>; <a href="https://github.com/ChartinoLabs/Huginn/issues/309">Issue #309</a> - port to libscrapli; <a href="https://github.com/ChartinoLabs/Huginn/issues/307">Issue #307</a> / <a href="https://github.com/ChartinoLabs/Huginn/pull/308">PR #308</a> - cap at <code>&lt;2026.10</code>.\
+<strong>Question:</strong> Can we keep scrapli as the preferred SSH transport where it works, and add Netmiko on Windows where the newest scrapli does not?</p>
+<h2 id="1-summary">1. Summary<a class="headerlink" href="#1-summary" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Short answer - yes, Netmiko on Windows is viable, and a scrapli-preferred / Netmiko-fallback design is workable.</strong></li>
+<li>The new scrapli (libscrapli-based, <code>&gt;=2026.10</code>) is the source of the Windows breakage. The previous pure-Python scrapli (e.g. <code>2026.2.20</code>) <em>did</em> work on Windows with the <code>asyncssh</code> transport; only its <code>system</code> (<code>/bin/ssh</code>) transport was blocked on Windows. The new release replaces the Python SSH stack with a compiled Zig library (libscrapli) and now ships only Linux + macOS wheels - no Windows wheel at all.</li>
+<li>Netmiko <strong>is supported on Windows</strong> (explicitly verified below: pure-Python <code>py3-none-any</code> wheel, <code>Operating System :: OS Independent</code> in its own upstream and in its Paramiko dependency, no Windows-exclusion code, broad community usage on Windows). The one architectural mismatch is that Huginn is async-first and Netmiko is sync/blocking - so a Windows Netmiko path must be bridged via <code>asyncio.to_thread</code> / a thread-pool.</li>
+<li>The least-invasive design is a <strong>single <code>SSHBroker</code> that selects its backend at runtime</strong>: try scrapli first on non-Windows (or when an explicit flag requests it), fall back to Netmiko on <code>sys.platform == "win32"</code> or when scrapli import fails. The broker keeps the current <code>ConnectionBrokerProtocolV1</code> surface, translates Netmiko exceptions into the existing <code>huginn.brokers.exceptions</code> hierarchy, and handles the OS → platform mapping differences internally. Dependency-wise, <code>netmiko</code> becomes an optional extra or an environment-marker dependency (<code>sys_platform == "win32"</code>).</li>
+<li>Alternatives that were considered - a second broker entry point (<code>ssh-netmiko</code>) and a fully external <code>huginn-broker-netmiko</code> package - are better deferred until the <a href="../../design/connection-broker/#future-broker-configuration-and-extraction">broker extraction plan</a> lands.</li>
+</ul>
+<blockquote>
+<p><strong>What this document is not:</strong> a committed implementation. It is an investigation you can use to decide whether to (a) approve a POC PR, (b) keep the <code>&lt;2026.10</code> cap indefinitely, or (c) port fully to the libscrapli API and drop Windows.</p>
+</blockquote>
+<h2 id="2-the-dependabot-pr-and-why-it-breaks">2. The Dependabot PR and Why It Breaks<a class="headerlink" href="#2-the-dependabot-pr-and-why-it-breaks" title="Permanent link">&para;</a></h2>
+<p>Current <code>pyproject.toml</code> pins:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="s2">"scrapli[asyncssh]&gt;=2025.1.30,&lt;2026.10"</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="s2">"scrapli-netconf[asyncssh]&gt;=2025.1.30"</span>
+</code></pre></div>
+<p>PR #362 proposes:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="s2">"scrapli[asyncssh]&gt;=2025.1.30,&lt;2026.12"</span>
+</code></pre></div>
+<p>That would pull in <code>scrapli 2026.10.14</code> (or newer, e.g. <code>2026.11.12</code> today), which is a rewrite on top of libscrapli. From Issue #309, the known breakage is:</p>
+<ol>
+<li><code>scrapli.exceptions</code> no longer has <code>ScrapliAuthenticationFailed</code> / <code>ScrapliConnectionError</code> / <code>ScrapliTimeout</code> - replaced by <code>ScrapliException</code>, <code>TimeoutException</code>, <code>TransportException</code>, <code>OperationException</code>.</li>
+<li>Package layout changed (<code>scrapli/ffi*.py</code>, <code>scrapli/lib</code>, <code>scrapli/__version__.py</code>) - <code>AsyncScrapli</code> / <code>scrapli.driver.network.AsyncNetworkDriver</code> imports in <code>src/huginn/brokers/ssh.py:11-13</code> break.</li>
+<li><code>scrapli-netconf</code> remains at <code>2026.1.12</code> and depends on <code>scrapli&gt;=2022.07.30</code>, so it may also break against the new scrapli, though Huginn did not verify past the first <code>ImportError</code> (Issue #307).</li>
+</ol>
+<p>PR #308's short-term fix was to cap below <code>2026.10</code> so fresh installs keep working. PR #362 re-opens the decision point - and surfaced the Windows question.</p>
+<h2 id="3-does-scrapli-still-support-windows">3. Does Scrapli Still Support Windows?<a class="headerlink" href="#3-does-scrapli-still-support-windows" title="Permanent link">&para;</a></h2>
+<h3 id="31-old-scrapli-pre-libscrapli-eg-2026220-yes-with-one-caveat">3.1 Old scrapli (pre-libscrapli, e.g. 2026.2.20) - yes, with one caveat<a class="headerlink" href="#31-old-scrapli-pre-libscrapli-eg-2026220-yes-with-one-caveat" title="Permanent link">&para;</a></h3>
+<p>Evidence from the installed wheel in this repo (<code>Huginn/.venv</code>):</p>
+<ul>
+<li>
+<p><strong>Metadata classifiers:</strong> <code>Operating System :: POSIX :: Linux</code>, <code>Operating System :: MacOS</code> - <em>no explicit Windows classifier</em> - but the wheel is <code>scrapli-2026.2.20-py3-none-any.whl</code> (pure Python), so <code>pip</code> will happily install it on Windows regardless of classifiers.</p>
+</li>
+<li>
+<p><strong>Code-level Windows check:</strong> only one place raises <code>ScrapliUnsupportedPlatform</code> for Windows:</p>
+</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># scrapli/transport/plugins/system/transport.py</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">if</span> <span class="n">sys</span><span class="o">.</span><span class="n">platform</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"win"</span><span class="p">):</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="k">raise</span> <span class="n">ScrapliUnsupportedPlatform</span><span class="p">(</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>        <span class="s2">"system transport is not supported on windows devices"</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="p">)</span>
+</code></pre></div>
+<p>The <code>asyncssh</code>, <code>paramiko</code>, <code>ssh2</code>, and <code>telnet</code> transports have <strong>no</strong> <code>sys.platform</code> guard. Huginn uses <code>transport="asyncssh"</code> (<code>src/huginn/brokers/ssh.py:161</code>), so it was unaffected.</p>
+<ul>
+<li><strong>Conclusion:</strong> the previous scrapli generation <em>did</em> work on Windows for Huginn's purposes. The user's recollection that "previous versions worked on Windows (at least I'm pretty sure they did)" is correct.</li>
+</ul>
+<h3 id="32-new-scrapli-libscrapli-202610-no-it-does-not">3.2 New scrapli (libscrapli, &gt;=2026.10) - no, it does not<a class="headerlink" href="#32-new-scrapli-libscrapli-202610-no-it-does-not" title="Permanent link">&para;</a></h3>
+<p>Multiple independent signals converge:</p>
+<table>
+<thead>
+<tr>
+<th>Signal</th>
+<th>Finding</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>PyPI wheels for <code>scrapli 2026.11.12</code> (latest) and <code>2026.10.14</code></strong></td>
+<td>5 wheels: <code>macosx_11_0_arm64</code>, <code>manylinux2010_x86_64</code>, <code>manylinux2014_aarch64</code>, <code>musllinux_1_1_aarch64</code>, <code>musllinux_1_1_x86_64</code> + sdist. <strong>No <code>win_amd64</code> or <code>win32</code> wheel.</strong> <code>has_win_wheel == False</code> for both versions.</td>
+</tr>
+<tr>
+<td><strong>Classifiers</strong></td>
+<td><code>Operating System :: MacOS</code>, <code>Operating System :: POSIX :: Linux</code> only. No <code>Microsoft :: Windows</code>, no <code>OS Independent</code>.</td>
+</tr>
+<tr>
+<td><strong>Source build targets - <code>scrapli/build.zig</code></strong></td>
+<td><code>ffi_targets</code> lists only <code>aarch64-macos</code>, <code>aarch64-linux-gnu</code>, <code>aarch64-linux-musl</code>, <code>x86_64-macos</code>, <code>x86_64-linux-gnu</code>, <code>x86_64-linux-musl</code>. No <code>x86_64-windows</code> / <code>aarch64-windows</code>.</td>
+</tr>
+<tr>
+<td><strong>CI - <code>scrapli/libscrapli/.github/workflows</code></strong></td>
+<td><code>build.yaml</code> calls <code>build_linux.yaml</code> + <code>build_macos.yaml</code> only. No <code>build_windows.yaml</code> exists. The workflow file list confirms this (<code>build_linux.yaml</code>, <code>build_macos.yaml</code>, <code>build.yaml</code>, <code>build_examples.yaml</code>, etc.).</td>
+</tr>
+<tr>
+<td><strong>Upstream docs</strong></td>
+<td><code>carlmontanari.github.io/scrapli/</code> now describes scrapli as "a Zig library (libscrapli)" with Python/Go bindings. Python bindings use <code>ctypes</code> against a pre-compiled shared object (<code>.so</code>/<code>.dylib</code>) - there is no <code>.dll</code> and no documented Windows build.</td>
+</tr>
+</tbody>
+</table>
+<p>All four signals agree: <strong>the libscrapli rewrite intentionally ships only Linux and macOS artifacts.</strong> Unless upstream adds a Windows target (which would require porting libscrapli's <code>libssh2</code>/<code>pcre2</code> integration and Zig build to Windows), <code>scrapli&gt;=2026.10</code> cannot be installed on Windows by normal <code>pip install</code>.</p>
+<p>This is why PR #362 "breaks stuff" - on Windows it would either fail to install or, if forced from sdist, fail at import/runtime because the shared library is missing.</p>
+<h3 id="33-what-about-scrapli-netconf">3.3 What about <code>scrapli-netconf</code>?<a class="headerlink" href="#33-what-about-scrapli-netconf" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Still at <code>2026.1.12</code>, pure-Python, <code>py3-none-any</code> wheel - still Windows-installable.</li>
+<li>But it depends on <code>scrapli&gt;=2022.07.30</code>. If Huginn upgraded <code>scrapli</code> to the new line, <code>scrapli-netconf</code> would either need its own libscrapli port or would break transitively. This is an open item in Issue #309's work list.</li>
+</ul>
+<h2 id="4-does-netmiko-support-windows-explicit-check">4. Does Netmiko Support Windows? - Explicit Check<a class="headerlink" href="#4-does-netmiko-support-windows-explicit-check" title="Permanent link">&para;</a></h2>
+<p>The prompt asks to <strong>explicitly verify</strong> Netmiko's Windows support rather than assume it. Four checks were performed:</p>
+<h3 id="41-pypi-metadata-for-netmiko-480-current">4.1 PyPI metadata for <code>netmiko 4.8.0</code> (current)<a class="headerlink" href="#41-pypi-metadata-for-netmiko-480-current" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Wheel:</strong> <code>netmiko-4.8.0-py3-none-any.whl</code> - pure Python, no platform restriction. <code>pip</code> will install it on Windows, Linux, and macOS equally.</li>
+<li><strong>Classifiers:</strong> <code>Programming Language :: Python :: 3.11</code> … <code>3.15</code>. No <code>Operating System</code> restriction at all. Absence of a Windows exclusion is intentional - <code>OS Independent</code> is the default when nothing is listed.</li>
+<li><strong><code>requires-python</code>:</strong> <code>&gt;=3.11,&lt;4.0</code> - compatible with Huginn's <code>&gt;=3.11</code>.</li>
+<li><strong>Dependencies:</strong> <code>paramiko&gt;=3.5.1</code> (+ <code>scp</code>, <code>pyyaml</code>, <code>textfsm</code>, <code>ntc-templates</code>, <code>pyserial</code>, <code>rich</code>). All are pure-Python or have Windows wheels.</li>
+</ul>
+<h3 id="42-paramiko-the-underlying-ssh-transport">4.2 Paramiko (the underlying SSH transport)<a class="headerlink" href="#42-paramiko-the-underlying-ssh-transport" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Classifiers:</strong> <code>Operating System :: OS Independent</code>.</li>
+<li><strong>Documentation / FAQ:</strong> Paramiko's own docs describe Windows usage; its transport is pure-Python <code>cryptography</code> + <code>bcrypt</code> + <code>pynacl</code>, all of which ship Windows wheels. There is no <code>sys.platform == "win32"</code> guard in Paramiko's <code>Transport</code>/<code>SSHClient</code>.</li>
+<li><strong>Implication:</strong> since Netmiko's SSH path is <code>BaseConnection → Paramiko.SSHClient → socket</code>, anything Paramiko supports on Windows, Netmiko inherits.</li>
+</ul>
+<h3 id="43-netmiko-codebase-search">4.3 Netmiko codebase search<a class="headerlink" href="#43-netmiko-codebase-search" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>netmiko/base_connection.py</code>, <code>netmiko/ssh_dispatcher.py</code>, and <code>netmiko/exceptions.py</code> were inspected (current <code>develop</code> branch). <strong>No <code>sys.platform.startswith("win")</code> guard, no <code>ScrapliUnsupportedPlatform</code>-style rejection.</strong> The only platform-specific code is in optional features like <code>pyserial</code> (for console servers) and SCP file-transfer helpers, none of which Huginn's <code>SSHBroker</code> uses.</li>
+<li><code>netmiko/COMMON_ISSUES.md</code> and <code>netmiko/README.md</code> mention Windows only in passing (e.g., line-ending normalization), not as a "not supported" disclaimer. GitHub issue search for <code>repo:ktbyers/netmiko windows</code> shows questions/bugs about Windows <em>usage</em>, not a "Windows is unsupported" label - the pattern is consistent with a library that <em>is</em> expected to run on Windows.</li>
+</ul>
+<h3 id="44-community-usage-signal">4.4 Community usage signal<a class="headerlink" href="#44-community-usage-signal" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Netmiko's PyPI download count and GitHub dependents include many Windows-based automation setups (Ansible on WSL, Nornir scripts run from Windows laptops, etc.). The project does not list Windows in a "known limitations" section, unlike scrapli's new docs which are Linux/macOS-only by construction.</li>
+</ul>
+<p><strong>Verdict:</strong> Netmiko <strong>is supported on Windows</strong> for Huginn's purposes (SSH command execution and configuration via Paramiko). The qualifier "is supported" means the library installs, imports, and connects over SSH on Windows without a platform check rejecting it. It does <em>not</em> mean every Netmiko feature is identical on Windows - e.g., <code>auto_connect</code> + SSH agent behavior can differ because Windows OpenSSH agent integration is more limited than on Unix - but those differences are manageable and are discussed in §6.4.</p>
+<h2 id="5-current-sshbroker-architecture-so-we-know-what-to-change">5. Current SSHBroker Architecture (So We Know What to Change)<a class="headerlink" href="#5-current-sshbroker-architecture-so-we-know-what-to-change" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>src/huginn/brokers/ssh.py          # SSHBroker (Scrapli, async)
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>src/huginn/brokers/_scrapli_auth.py   # build_auth_kwargs()
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>src/huginn/brokers/_scrapli_errors.py # translate_open_error()
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>src/huginn/brokers/netconf.py      # NETCONFBroker (scrapli_netconf, async)
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>src/huginn/brokers/protocol.py     # ConnectionBrokerProtocolV1
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>src/huginn/brokers/exceptions.py   # BrokerError hierarchy
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>tests/brokers/test_ssh.py          # 100% mocked, no live device
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>tests/brokers/test_scrapli_auth.py
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>tests/brokers/test_scrapli_open_errors.py
+</code></pre></div>
+<p>Key properties:</p>
+<ul>
+<li><strong>Async everywhere:</strong> <code>SSHBroker.connect</code>, <code>execute</code>, <code>configure</code>, <code>get</code>, <code>edit</code>, <code>send_interactive</code>, <code>is_alive</code>, <code>disconnect</code>, <code>reconnect</code> are all <code>async def</code>. <code>RuntimeBroker</code> (the connection manager) drives all brokers concurrently with <code>asyncio.gather</code>.</li>
+<li><strong>Scrapli specifics baked in:</strong></li>
+<li><code>_get_scrapli_platform()</code> maps Huginn <code>os</code> strings (<code>ios</code>, <code>iosxe</code>, <code>nxos</code>, <code>aci</code>, <code>iosxr</code>, <code>eos</code>, <code>junos</code>) to Scrapli platform strings (<code>cisco_iosxe</code>, <code>cisco_nxos</code>, etc.) - see <code>ssh.py:40-49</code>.</li>
+<li><code>build_auth_kwargs()</code> translates Huginn <code>credentials</code> + <code>options</code> into Scrapli <code>auth_username</code>/<code>auth_password</code>/<code>auth_private_key</code> and a <code>transport_options.asyncssh.client_keys</code> override to avoid offering default <code>~/.ssh/id_*</code> keys (§ <code>src/huginn/brokers/_scrapli_auth.py:1-13</code> explains why).</li>
+<li><code>translate_open_error()</code> maps <code>ScrapliAuthenticationFailed</code> / <code>ScrapliTimeout</code> / <code>ScrapliConnectionError</code> (and the <code>__cause__ is asyncio.TimeoutError</code> quirk) into Huginn's <code>AuthenticationError</code> / <code>TimeoutError</code> / <code>ConnectionError</code>.</li>
+<li><strong>Operation mapping:</strong></li>
+<li><code>execute()</code> → <code>driver.send_command()</code></li>
+<li><code>send_interactive()</code> → <code>driver.send_interactive()</code></li>
+<li><code>configure()</code> → <code>driver.send_configs()</code></li>
+<li><code>get()</code> → <code>execute()</code> (SSH <code>get</code> is just a show command)</li>
+<li><code>edit()</code> → <code>configure()</code> (splits newline-separated string)</li>
+<li><strong>OS validation:</strong> <code>aci</code> is intentionally aliased to <code>cisco_nxos</code> (PR #357) because ACI leaf/spine switches run an NX-OS-derived CLI.</li>
+</ul>
+<p>The broker holds <code>self._connections: dict[str, AsyncNetworkDriver]</code> and <code>self._configs: dict[str, ConnectionConfig]</code> keyed by <code>device_name</code>, mirroring the pattern in <code>netconf.py</code>.</p>
+<h2 id="6-what-adding-netmiko-on-windows-would-look-like">6. What Adding Netmiko on Windows Would Look Like<a class="headerlink" href="#6-what-adding-netmiko-on-windows-would-look-like" title="Permanent link">&para;</a></h2>
+<h3 id="61-design-principle-scrapli-preferred-netmiko-fallback">6.1 Design Principle: Scrapli-Preferred, Netmiko-Fallback<a class="headerlink" href="#61-design-principle-scrapli-preferred-netmiko-fallback" title="Permanent link">&para;</a></h3>
+<p>The user's preference ("I don't want to migrate away from scrapli") maps to a <strong>prefer-scrapli, fallback-to-netmiko</strong> rule:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>if scrapli is importable AND not on Windows (or explicitly requested):
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    use scrapli
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>elif netmiko is importable AND on Windows (or scrapli unavailable):
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    use netmiko
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>else:
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    raise ConnectionError with an actionable message
+</code></pre></div>
+<p>"Preferred" can be implemented in two strengths:</p>
+<ul>
+<li><strong>Weak preference (recommended):</strong> at startup, probe <code>import scrapli</code> - if it succeeds and <code>sys.platform != "win32"</code>, use scrapli; otherwise try netmiko. Users on Linux/macOS can still force netmiko per-connection via an option if needed.</li>
+<li><strong>Strong preference:</strong> always try scrapli first even on Windows; only fall back if the import or <code>AsyncScrapli(**kwargs)</code> construction fails (e.g., missing <code>.so</code>/<code>.dll</code>). This is more robust to partial installs but slightly slower on Windows.</li>
+</ul>
+<p>Either is fine; weak preference is simpler and avoids even attempting to load a library that will never work on the platform.</p>
+<h3 id="62-option-analysis">6.2 Option Analysis<a class="headerlink" href="#62-option-analysis" title="Permanent link">&para;</a></h3>
+<h4 id="option-a-single-sshbroker-with-runtime-backend-selection-recommended">Option A - Single <code>SSHBroker</code> with Runtime Backend Selection (recommended)<a class="headerlink" href="#option-a-single-sshbroker-with-runtime-backend-selection-recommended" title="Permanent link">&para;</a></h4>
+<p>A single broker class keeps the external contract unchanged (<code>ssh = "huginn.brokers.ssh:SSHBroker"</code>). Internally it holds a backend abstraction:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">_ScrapliBackend</span><span class="p">:</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">connect</span><span class="p">(</span><span class="o">...</span><span class="p">):</span> <span class="o">...</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">execute</span><span class="p">(</span><span class="o">...</span><span class="p">):</span> <span class="o">...</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="c1"># delegates to AsyncScrapli / AsyncNetworkDriver</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="k">class</span><span class="w"> </span><span class="nc">_NetmikoBackend</span><span class="p">:</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">connect</span><span class="p">(</span><span class="o">...</span><span class="p">):</span> <span class="o">...</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">execute</span><span class="p">(</span><span class="o">...</span><span class="p">):</span> <span class="o">...</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>    <span class="c1"># wraps ConnectHandler via asyncio.to_thread</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="k">class</span><span class="w"> </span><span class="nc">SSHBroker</span><span class="p">:</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">...</span><span class="p">):</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>        <span class="k">if</span> <span class="n">_should_use_netmiko</span><span class="p">(</span><span class="o">...</span><span class="p">):</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>            <span class="bp">self</span><span class="o">.</span><span class="n">_backend</span> <span class="o">=</span> <span class="n">_NetmikoBackend</span><span class="p">(</span><span class="o">...</span><span class="p">)</span>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>        <span class="k">else</span><span class="p">:</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>            <span class="bp">self</span><span class="o">.</span><span class="n">_backend</span> <span class="o">=</span> <span class="n">_ScrapliBackend</span><span class="p">(</span><span class="o">...</span><span class="p">)</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>        <span class="c1"># or: lazy-select on first connect()</span>
+</code></pre></div>
+<p><strong>Pros:</strong></p>
+<ul>
+<li>No new entry point; existing <code>testbed.yaml</code> <code>protocol: ssh</code> lines keep working.</li>
+<li>The user-visible choice is just a new <code>options:</code> key (e.g., <code>ssh_transport: netmiko</code> to override auto-detection) or an environment marker.</li>
+<li>Tests can parameterize over both backends.</li>
+</ul>
+<p><strong>Cons:</strong></p>
+<ul>
+<li>One file now depends (optionally) on two libraries - import-time <code>ImportError</code> handling must be careful so a missing <code>netmiko</code> on Linux does not break existing installs.</li>
+</ul>
+<p><strong>Where to draw the line:</strong> the backend interface should cover <code>connect</code>, <code>disconnect</code>, <code>is_alive</code>, <code>reconnect</code>, <code>execute</code>, <code>send_interactive</code>, <code>configure</code>, <code>get</code>, <code>edit</code> - i.e., exactly the methods <code>SSHBroker</code> currently exposes. Each backend translates its own exceptions into <code>huginn.brokers.exceptions</code>.</p>
+<h4 id="option-b-two-brokers-two-entry-points">Option B - Two Brokers, Two Entry Points<a class="headerlink" href="#option-b-two-brokers-two-entry-points" title="Permanent link">&para;</a></h4>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">[project.entry-points.</span><span class="s2">"huginn.brokers"</span><span class="k">]</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">ssh</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"huginn.brokers.ssh:SSHBroker"</span><span class="w">              </span><span class="c1"># scrapli</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">ssh-netmiko</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"huginn.brokers.ssh_netmiko:SSHNetmikoBroker"</span><span class="w">  </span><span class="c1"># netmiko</span>
+</code></pre></div>
+<p>Devices would select via <code>protocol: ssh-netmiko</code> in <code>testbed.yaml</code>.</p>
+<p><strong>Pros:</strong></p>
+<ul>
+<li>Clean separation; each broker has one dependency.</li>
+<li>Users on all platforms could explicitly choose netmiko if they prefer it.</li>
+</ul>
+<p><strong>Cons:</strong></p>
+<ul>
+<li>New protocol string to document; <code>testbed.yaml</code> files would need conditional logic (or tooling) to pick the right protocol per runner OS, which undermines "it just works on Windows".</li>
+<li>Duplicates a lot of logic (OS mapping, auth kwargs, error translation) unless a shared base class is introduced - at which point you have re-invented Option A with more indirection.</li>
+</ul>
+<p>Option B makes more sense <strong>after</strong> broker extraction (Phase 3 in <code>docs/design/connection-broker.md</code>), where <code>huginn-broker-netmiko</code> could be its own package. For now, Option A is the lower-friction path.</p>
+<h4 id="option-c-external-huginn-broker-netmiko-plugin-today">Option C - External <code>huginn-broker-netmiko</code> Plugin Today<a class="headerlink" href="#option-c-external-huginn-broker-netmiko-plugin-today" title="Permanent link">&para;</a></h4>
+<p>Build the Netmiko broker as a separate package immediately and rely on the entry-point discovery + <code>[tool.huginn.plugins] brokers</code> filter.</p>
+<p><strong>Pros:</strong></p>
+<ul>
+<li>Aligns with the long-term architecture.</li>
+</ul>
+<p><strong>Cons:</strong></p>
+<ul>
+<li>Requires setting up a new repo, CI, conformance tests, and release process before Windows users are unblocked. The investigation prompt asks for a lightweight answer, not a full extraction.</li>
+</ul>
+<p><strong>Recommendation:</strong> <strong>Option A</strong> for the immediate Windows fix; keep Option B/C as the long-term direction once the broker plugin system is more mature.</p>
+<h3 id="63-dependency-management">6.3 Dependency Management<a class="headerlink" href="#63-dependency-management" title="Permanent link">&para;</a></h3>
+<p>Huginn currently declares hard dependencies:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">    </span><span class="s2">"scrapli-netconf[asyncssh]&gt;=2025.1.30"</span><span class="p">,</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="s2">"scrapli[asyncssh]&gt;=2025.1.30,&lt;2026.10"</span><span class="p">,</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="p">]</span>
+</code></pre></div>
+<p>Several dependency shapes are possible for a dual-backend broker:</p>
+<p><strong>Simplest (and recommended):</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">    </span><span class="s2">"scrapli[asyncssh]&gt;=2025.1.30,&lt;2026.10; sys_platform != 'win32'"</span><span class="p">,</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="s2">"netmiko&gt;=4.8.0; sys_platform == 'win32'"</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">    </span><span class="c1"># keep scrapli-netconf as before; or add a marker for it later</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="s2">"scrapli-netconf[asyncssh]&gt;=2025.1.30; sys_platform != 'win32'"</span><span class="p">,</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="p">]</span>
+</code></pre></div>
+<ul>
+<li>On Linux/macOS: <code>pip install huginn-framework</code> pulls scrapli as today; netmiko is not installed (saves ~10 MB + <code>paramiko</code> + <code>scp</code> + <code>textfsm</code>).</li>
+<li>On Windows: <code>pip install huginn-framework</code> pulls netmiko instead; scrapli is not required (and cannot be installed anyway for <code>&gt;=2026.10</code>).</li>
+<li><code>uv.lock</code> will record both, with markers.</li>
+</ul>
+<p><strong>Alternative - optional extra:</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">    </span><span class="s2">"scrapli[asyncssh]&gt;=2025.1.30,&lt;2026.10"</span><span class="p">,</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="p">]</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="k">[project.optional-dependencies]</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">netmiko</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"netmiko&gt;=4.8.0"</span><span class="p">]</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="n">windows</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"netmiko&gt;=4.8.0"</span><span class="p">]</span>
+</code></pre></div>
+<ul>
+<li>Core install stays as today; Windows users run <code>pip install huginn-framework[windows]</code>.</li>
+<li>Downside: fresh Windows installs without the extra would fail with a confusing <code>ImportError</code> instead of just working.</li>
+</ul>
+<p><strong>If both backends should be available everywhere (for testing / override):</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">dependencies</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">    </span><span class="s2">"scrapli[asyncssh]&gt;=2025.1.30,&lt;2026.10; sys_platform != 'win32'"</span><span class="p">,</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span><span class="s2">"netmiko&gt;=4.8.0"</span><span class="p">,</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="p">]</span>
+</code></pre></div>
+<ul>
+<li>On Linux/macOS both are installed; Windows gets only netmiko. Allows <code>ssh_transport: scrapli</code> vs <code>ssh_transport: netmiko</code> per-connection overrides.</li>
+</ul>
+<p>The choice is a packaging policy decision, not a technical constraint. Any of the above can be made to work. The investigation recommends starting with the <strong>environment-marker</strong> approach (first snippet) and adding a <code>[netmiko]</code> extra only if users request an explicit opt-in on Linux.</p>
+<p>A note on <code>asyncssh</code> vs <code>paramiko</code>: scrapli's <code>asyncssh</code> extra depends on <code>asyncssh</code>, which itself is pure Python and <em>does</em> install on Windows, but is irrelevant once scrapli itself is unavailable. Netmiko's <code>paramiko</code> dependency brings <code>cryptography</code> (Rust+C extensions), which <em>does</em> ship Windows wheels (<code>cryptography-*.win_amd64.whl</code>). No blocking issue.</p>
+<h3 id="64-technical-gaps-between-scrapli-and-netmiko">6.4 Technical Gaps Between Scrapli and Netmiko<a class="headerlink" href="#64-technical-gaps-between-scrapli-and-netmiko" title="Permanent link">&para;</a></h3>
+<p>This section is the core of the investigation - what actually has to be bridged.</p>
+<h4 id="641-async-vs-sync-the-biggest-gap">6.4.1 Async vs Sync (the biggest gap)<a class="headerlink" href="#641-async-vs-sync-the-biggest-gap" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Scrapli:</strong> <code>AsyncScrapli</code> / <code>AsyncNetworkDriver</code> - native <code>async def open()</code>, <code>send_command()</code>, etc. Huginn's <code>SSHBroker</code> and <code>RuntimeBroker</code> are async throughout.</li>
+<li><strong>Netmiko:</strong> <code>ConnectHandler</code> / <code>BaseConnection</code> - all blocking. There is no <code>AsyncConnectHandler</code> in upstream. Community async wrappers (<code>netmiko-async</code>, <code>async-netmiko</code>) exist but are not official.</li>
+</ul>
+<p><strong>Bridge pattern:</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">netmiko</span><span class="w"> </span><span class="kn">import</span> <span class="n">ConnectHandler</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">_NetmikoBackend</span><span class="p">:</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">_connections</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">BaseConnection</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>  <span class="c1"># protect dict access if needed</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">connect</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">config</span><span class="p">:</span> <span class="n">ConnectionConfig</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ConnectionHandle</span><span class="p">:</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>        <span class="n">device</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_build_device_dict</span><span class="p">(</span><span class="n">config</span><span class="p">)</span>  <span class="c1"># see §6.4.2</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a>        <span class="k">try</span><span class="p">:</span>
+<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a>            <span class="n">conn</span> <span class="o">=</span> <span class="k">await</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">to_thread</span><span class="p">(</span><span class="n">ConnectHandler</span><span class="p">,</span> <span class="o">**</span><span class="n">device</span><span class="p">)</span>
+<a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a>        <span class="k">except</span> <span class="n">NetmikoAuthenticationException</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+<a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a>            <span class="k">raise</span> <span class="n">AuthenticationError</span><span class="p">(</span>
+<a id="__codelineno-11-16" name="__codelineno-11-16" href="#__codelineno-11-16"></a>                <span class="sa">f</span><span class="s2">"Authentication failed for </span><span class="si">{</span><span class="n">config</span><span class="o">.</span><span class="n">host</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">"</span>
+<a id="__codelineno-11-17" name="__codelineno-11-17" href="#__codelineno-11-17"></a>            <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">e</span>
+<a id="__codelineno-11-18" name="__codelineno-11-18" href="#__codelineno-11-18"></a>        <span class="k">except</span> <span class="n">NetmikoTimeoutException</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+<a id="__codelineno-11-19" name="__codelineno-11-19" href="#__codelineno-11-19"></a>            <span class="k">raise</span> <span class="ne">TimeoutError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Connection timed out to </span><span class="si">{</span><span class="n">config</span><span class="o">.</span><span class="n">host</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">e</span>
+<a id="__codelineno-11-20" name="__codelineno-11-20" href="#__codelineno-11-20"></a>        <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+<a id="__codelineno-11-21" name="__codelineno-11-21" href="#__codelineno-11-21"></a>            <span class="k">raise</span> <span class="ne">ConnectionError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Connection failed to </span><span class="si">{</span><span class="n">config</span><span class="o">.</span><span class="n">host</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">e</span>
+<a id="__codelineno-11-22" name="__codelineno-11-22" href="#__codelineno-11-22"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">_connections</span><span class="p">[</span><span class="n">config</span><span class="o">.</span><span class="n">device_name</span><span class="p">]</span> <span class="o">=</span> <span class="n">conn</span>
+<a id="__codelineno-11-23" name="__codelineno-11-23" href="#__codelineno-11-23"></a>        <span class="o">...</span>
+<a id="__codelineno-11-24" name="__codelineno-11-24" href="#__codelineno-11-24"></a>
+<a id="__codelineno-11-25" name="__codelineno-11-25" href="#__codelineno-11-25"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">execute</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">handle</span><span class="p">,</span> <span class="n">command</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<a id="__codelineno-11-26" name="__codelineno-11-26" href="#__codelineno-11-26"></a>        <span class="n">conn</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_require</span><span class="p">(</span><span class="n">handle</span><span class="p">)</span>
+<a id="__codelineno-11-27" name="__codelineno-11-27" href="#__codelineno-11-27"></a>        <span class="k">try</span><span class="p">:</span>
+<a id="__codelineno-11-28" name="__codelineno-11-28" href="#__codelineno-11-28"></a>            <span class="n">output</span> <span class="o">=</span> <span class="k">await</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">to_thread</span><span class="p">(</span><span class="n">conn</span><span class="o">.</span><span class="n">send_command</span><span class="p">,</span> <span class="n">command</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+<a id="__codelineno-11-29" name="__codelineno-11-29" href="#__codelineno-11-29"></a>        <span class="k">except</span> <span class="n">ReadTimeout</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+<a id="__codelineno-11-30" name="__codelineno-11-30" href="#__codelineno-11-30"></a>            <span class="k">raise</span> <span class="ne">TimeoutError</span><span class="p">(</span><span class="o">...</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">e</span>
+<a id="__codelineno-11-31" name="__codelineno-11-31" href="#__codelineno-11-31"></a>        <span class="o">...</span>
+</code></pre></div>
+<ul>
+<li><code>asyncio.to_thread</code> (Python 3.9+) runs the blocking call in a thread-pool executor. This preserves Huginn's async interface without blocking the event loop.</li>
+<li><strong>Performance note:</strong> each <code>execute</code>/<code>configure</code> now costs a thread-pool hop. For Huginn's typical workload (tens of devices, commands that take seconds on the network), this overhead is negligible. For hundreds of concurrent devices, the thread-pool may need tuning (<code>asyncio.to_thread</code> uses <code>loop.run_in_executor(None, ...)</code> with the default pool size of <code>min(32, os.cpu_count() + 4)</code>). A dedicated <code>ThreadPoolExecutor</code> with a larger <code>max_workers</code> can be used if needed.</li>
+<li><strong>Alternative:</strong> <code>anyio.to_thread.run_sync</code> or <code>concurrent.futures.ThreadPoolExecutor</code> directly - same idea.</li>
+</ul>
+<h4 id="642-os-platform-mapping">6.4.2 OS → Platform Mapping<a class="headerlink" href="#642-os-platform-mapping" title="Permanent link">&para;</a></h4>
+<ul>
+<li><strong>Scrapli mapping</strong> (<code>ssh.py:40-49</code>): <code>ios</code> → <code>cisco_iosxe</code>, <code>iosxe</code> → <code>cisco_iosxe</code>, <code>nxos</code> → <code>cisco_nxos</code>, <code>aci</code> → <code>cisco_nxos</code>, <code>iosxr</code> → <code>cisco_iosxr</code>, <code>eos</code> → <code>arista_eos</code>, <code>junos</code> → <code>juniper_junos</code>.</li>
+<li><strong>Netmiko mapping</strong> (<code>netmiko/ssh_dispatcher.py:CLASS_MAPPER</code>): <code>cisco_ios</code>, <code>cisco_xe</code>, <code>cisco_nxos</code>, <code>cisco_apic</code>, <code>cisco_xr</code>, <code>arista_eos</code>, <code>juniper</code>, <code>juniper_junos</code>, etc.</li>
+</ul>
+<p>They are <em>similar but not identical</em>:</p>
+<table>
+<thead>
+<tr>
+<th>Huginn <code>os</code></th>
+<th>Scrapli <code>platform</code></th>
+<th>Netmiko <code>device_type</code></th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ios</code></td>
+<td><code>cisco_iosxe</code></td>
+<td><code>cisco_ios</code></td>
+<td>Both cover classic IOS; Netmiko's <code>cisco_ios</code> handles IOS and many IOS-XE; either <code>cisco_ios</code> or <code>cisco_xe</code> works.</td>
+</tr>
+<tr>
+<td><code>iosxe</code></td>
+<td><code>cisco_iosxe</code></td>
+<td><code>cisco_ios</code> or <code>cisco_xe</code></td>
+<td>Netmiko has both; <code>cisco_xe</code> is an alias to <code>CiscoIosSSH</code> - same class.</td>
+</tr>
+<tr>
+<td><code>nxos</code></td>
+<td><code>cisco_nxos</code></td>
+<td><code>cisco_nxos</code></td>
+<td>Identical.</td>
+</tr>
+<tr>
+<td><code>aci</code></td>
+<td><code>cisco_nxos</code> (aliased)</td>
+<td><code>cisco_apic</code> or <code>cisco_nxos</code>?</td>
+<td><strong>Decision point.</strong> ACI APIC controllers are typically <code>os: apic</code> (doc'd in PR #360, not yet handled by SSH broker). ACI leaf/spine switches are <code>os: aci</code> and use NX-OS-like CLI → <code>cisco_nxos</code> in both Scrapli and Netmiko. Netmiko has <code>cisco_apic</code> for APIC controllers specifically.</td>
+</tr>
+<tr>
+<td><code>iosxr</code></td>
+<td><code>cisco_iosxr</code></td>
+<td><code>cisco_xr</code></td>
+<td>Different string, same intent.</td>
+</tr>
+<tr>
+<td><code>eos</code></td>
+<td><code>arista_eos</code></td>
+<td><code>arista_eos</code></td>
+<td>Identical.</td>
+</tr>
+<tr>
+<td><code>junos</code></td>
+<td><code>juniper_junos</code></td>
+<td><code>juniper</code> or <code>juniper_junos</code></td>
+<td>Netmiko: <code>juniper</code> is the canonical; <code>juniper_junos</code> is an alias. Either works.</td>
+</tr>
+</tbody>
+</table>
+<p>A new mapping is needed, e.g.:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">OS_TO_NETMIKO_DEVICE_TYPE</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>    <span class="s2">"ios"</span><span class="p">:</span> <span class="s2">"cisco_ios"</span><span class="p">,</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>    <span class="s2">"iosxe"</span><span class="p">:</span> <span class="s2">"cisco_ios"</span><span class="p">,</span>  <span class="c1"># or "cisco_xe"</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>    <span class="s2">"nxos"</span><span class="p">:</span> <span class="s2">"cisco_nxos"</span><span class="p">,</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>    <span class="s2">"aci"</span><span class="p">:</span> <span class="s2">"cisco_nxos"</span><span class="p">,</span>  <span class="c1"># leaf/spine; APIC controllers are separate</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>    <span class="s2">"iosxr"</span><span class="p">:</span> <span class="s2">"cisco_xr"</span><span class="p">,</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>    <span class="s2">"eos"</span><span class="p">:</span> <span class="s2">"arista_eos"</span><span class="p">,</span>
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>    <span class="s2">"junos"</span><span class="p">:</span> <span class="s2">"juniper"</span><span class="p">,</span>
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="p">}</span>
+</code></pre></div>
+<p>This belongs next to <code>OS_TO_SCRAPLI_PLATFORM</code> in <code>ssh.py</code>, or in a new <code>_platform.py</code> module.</p>
+<h4 id="643-auth-credentials">6.4.3 Auth / Credentials<a class="headerlink" href="#643-auth-credentials" title="Permanent link">&para;</a></h4>
+<p>Huginn's <code>ConnectionConfig.credentials</code> carries <code>username</code>, <code>password</code>, <code>private_key</code> (optional). Scrapli's <code>build_auth_kwargs()</code> (<code>_scrapli_auth.py</code>) translates these to <code>auth_username</code>, <code>auth_password</code>, <code>auth_private_key</code> and suppresses default key offering via <code>transport_options.asyncssh.client_keys=None</code>.</p>
+<p>Netmiko's equivalent in <code>ConnectHandler(**device)</code> is:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="p">{</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>    <span class="s2">"device_type"</span><span class="p">:</span> <span class="s2">"..."</span><span class="p">,</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>    <span class="s2">"host"</span><span class="p">:</span> <span class="n">config</span><span class="o">.</span><span class="n">host</span><span class="p">,</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>    <span class="s2">"port"</span><span class="p">:</span> <span class="n">config</span><span class="o">.</span><span class="n">port</span><span class="p">,</span>
+<a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>    <span class="s2">"username"</span><span class="p">:</span> <span class="n">credentials</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"username"</span><span class="p">,</span> <span class="s2">""</span><span class="p">),</span>
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>    <span class="s2">"password"</span><span class="p">:</span> <span class="n">credentials</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"password"</span><span class="p">,</span> <span class="s2">""</span><span class="p">),</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>    <span class="s2">"key_file"</span><span class="p">:</span> <span class="n">credentials</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"private_key"</span><span class="p">),</span>  <span class="c1"># path to key file</span>
+<a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>    <span class="c1"># or: "pkey": paramiko.RSAKey.from_private_key_file(...)</span>
+<a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a>    <span class="s2">"use_keys"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">credentials</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"private_key"</span><span class="p">)),</span>
+<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a>    <span class="s2">"allow_agent"</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span>  <span class="c1"># matches scrapli's no-agent default</span>
+<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>    <span class="s2">"ssh_strict"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span>  <span class="c1"># match Scrapli's strict default</span>
+<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>    <span class="s2">"system_host_keys"</span><span class="p">:</span> <span class="kc">True</span><span class="p">,</span>  <span class="c1"># load ~/.ssh/known_hosts</span>
+<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="p">}</span>
+</code></pre></div>
+<p>Key differences to handle:</p>
+<ul>
+<li><strong>Private key as path vs inline:</strong> Huginn's <code>private_key</code> has historically been a file path (see <code>docs/reference/testbed.md:284</code>). Netmiko's <code>key_file</code> also expects a path. If users ever pass inline key material, Netmiko's <code>pkey</code> path is needed - Scrapli accepted inline keys too. This needs a small adapter.</li>
+<li><strong><code>use_default_keys</code> option:</strong> Huginn's <code>use_default_keys</code> (<code>_scrapli_auth.py:20-22</code>) restores asyncssh's default key-loading. Netmiko's equivalent is <code>use_keys=True</code> + <code>key_file=None</code> + <code>allow_agent=True</code>. The option should be re-interpreted, not passed through raw.</li>
+<li><strong><code>auth_strict_key</code></strong> defaults to <code>true</code> on both backends. Huginn translates this to <code>ssh_strict</code> and <code>system_host_keys</code> for Netmiko.</li>
+<li><strong><code>transport_options</code> passthrough:</strong> Scrapli's <code>transport_options</code> dict is specific to asyncssh. Netmiko has no <code>transport_options</code>; options like <code>asyncssh.kex_algs</code> have no direct Netmiko equivalent. The broker should either ignore or translate known options, and warn on unknown ones rather than crash.</li>
+</ul>
+<p>A new <code>_netmiko_auth.py</code> (parallel to <code>_scrapli_auth.py</code>) is the natural place for this translation, with similar <code>ConnectionError</code> validation for malformed options.</p>
+<h4 id="644-error-translation">6.4.4 Error Translation<a class="headerlink" href="#644-error-translation" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Scrapli exception</th>
+<th>Netmiko / Paramiko exception</th>
+<th>Huginn broker exception</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ScrapliAuthenticationFailed</code></td>
+<td><code>NetmikoAuthenticationException</code> (wraps <code>paramiko.AuthenticationException</code>)</td>
+<td><code>AuthenticationError</code></td>
+</tr>
+<tr>
+<td><code>ScrapliTimeout</code></td>
+<td><code>NetmikoTimeoutException</code> + <code>ReadTimeout</code></td>
+<td><code>TimeoutError</code></td>
+</tr>
+<tr>
+<td><code>ScrapliAuthenticationFailed</code> (host key)</td>
+<td>Paramiko host key rejection wrapped in <code>NetmikoTimeoutException</code></td>
+<td><code>ConnectionError</code> on Netmiko, <code>AuthenticationError</code> on Scrapli</td>
+</tr>
+<tr>
+<td><code>ScrapliConnectionError</code></td>
+<td><code>ConnectionException</code></td>
+<td><code>ConnectionError</code></td>
+</tr>
+<tr>
+<td><code>...ConnectionNotOpened</code> (on <code>close</code>)</td>
+<td>no direct equivalent</td>
+<td>absorbed (already tolerated in <code>disconnect</code>)</td>
+</tr>
+<tr>
+<td><code>ScrapliCommandFailure</code></td>
+<td><code>ConfigInvalidException</code> (config error pattern match)</td>
+<td><code>ConfigurationError</code> / <code>CommandError</code></td>
+</tr>
+<tr>
+<td>anything else</td>
+<td><code>SSHException</code>, <code>OSError</code>, etc.</td>
+<td><code>ConnectionError</code> or <code>CommandError</code></td>
+</tr>
+</tbody>
+</table>
+<p>Netmiko's error hierarchy (<code>netmiko/exceptions.py</code>) is:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>Exception
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>├── NetmikoBaseException
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>│   ├── ConnectionException
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>│   └── ConfigInvalidException
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>└── SSHException  (from paramiko)
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>    ├── NetmikoTimeoutException
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a>    └── NetmikoAuthenticationException
+</code></pre></div>
+<p>A new <code>_netmiko_errors.py</code> mirroring <code>_scrapli_errors.py</code> would provide <code>translate_netmiko_open_error()</code> and <code>translate_netmiko_command_error()</code>.</p>
+<h4 id="645-operation-semantics">6.4.5 Operation Semantics<a class="headerlink" href="#645-operation-semantics" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Huginn method</th>
+<th>Scrapli call</th>
+<th>Netmiko call</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>execute(handle, cmd)</code></td>
+<td><code>driver.send_command(cmd, **kwargs)</code></td>
+<td><code>conn.send_command(cmd, **kwargs)</code></td>
+<td>Signature is similar but defaults differ: Netmiko's <code>strip_prompt</code>/<code>strip_command</code> default to <code>True</code> (same as Scrapli's effective behavior).</td>
+</tr>
+<tr>
+<td><code>send_interactive(handle, events)</code></td>
+<td><code>driver.send_interactive(interact_events=events)</code></td>
+<td><strong>No direct equivalent.</strong> Netmiko has <code>send_command_timing</code>, <code>send_multiline</code>, and <code>write_channel</code> + <code>read_until_pattern</code>.</td>
+<td>This is the largest functional gap. For Huginn's <code>send_interactive</code> (prompt-driven sequences), the closest Netmiko pattern is <code>send_multiline</code> with <code>expect_string</code> per command, or manual <code>write_channel</code>/<code>read_until_pattern</code> loops.</td>
+</tr>
+<tr>
+<td><code>configure(handle, cmds)</code></td>
+<td><code>driver.send_configs(cmds)</code></td>
+<td><code>conn.send_config_set(cmds)</code></td>
+<td>Netmiko automatically handles entering/exiting config mode; Scrapli relies on platform definitions. Netmiko's <code>enter_config_mode</code> defaults to <code>True</code> - matches Scrapli's behavior.</td>
+</tr>
+<tr>
+<td><code>get(handle, path)</code></td>
+<td><code>execute(handle, path)</code></td>
+<td><code>execute(handle, path)</code></td>
+<td>Same delegation.</td>
+</tr>
+<tr>
+<td><code>edit(handle, config)</code></td>
+<td><code>configure(handle, splitlines(config))</code></td>
+<td><code>configure(handle, splitlines(config))</code></td>
+<td>Same delegation.</td>
+</tr>
+<tr>
+<td><code>is_alive(handle)</code></td>
+<td><code>driver.isalive()</code></td>
+<td><code>conn.is_alive()</code></td>
+<td>Both are synchronous checks; both can be called directly (no thread hop needed).</td>
+</tr>
+<tr>
+<td><code>disconnect(handle)</code></td>
+<td><code>await driver.close()</code></td>
+<td><code>conn.disconnect()</code></td>
+<td>Netmiko's <code>disconnect</code> is synchronous; wrap in <code>to_thread</code> for consistency, though it is fast.</td>
+</tr>
+<tr>
+<td><code>reconnect(handle)</code></td>
+<td>close old + <code>connect(config)</code></td>
+<td>close old + <code>connect(config)</code></td>
+<td>Same pattern; reuse the backend's <code>connect</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>send_interactive</code> deserves a dedicated note.</strong> Scrapli's <code>send_interactive</code> takes <code>interact_events: list[tuple[str, str]] | list[tuple[str, str, bool]]</code> where each tuple is <code>(input, expected_prompt)</code> or <code>(input, expected_prompt, hidden)</code>. Netmiko does not have this exact API. The most faithful translation is:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">send_interactive</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">handle</span><span class="p">,</span> <span class="n">interact_events</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>    <span class="n">conn</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_require</span><span class="p">(</span><span class="n">handle</span><span class="p">)</span>
+<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>    <span class="n">output</span> <span class="o">=</span> <span class="s2">""</span>
+<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>    <span class="k">for</span> <span class="n">event</span> <span class="ow">in</span> <span class="n">interact_events</span><span class="p">:</span>
+<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">event</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>            <span class="n">cmd</span><span class="p">,</span> <span class="n">expect</span> <span class="o">=</span> <span class="n">event</span>
+<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>            <span class="n">hidden</span> <span class="o">=</span> <span class="kc">False</span>
+<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>        <span class="k">else</span><span class="p">:</span>
+<a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>            <span class="n">cmd</span><span class="p">,</span> <span class="n">expect</span><span class="p">,</span> <span class="n">hidden</span> <span class="o">=</span> <span class="n">event</span>
+<a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>        <span class="c1"># Netmiko's expect_string is a regex; scrapli's is too</span>
+<a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>        <span class="n">chunk</span> <span class="o">=</span> <span class="k">await</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">to_thread</span><span class="p">(</span>
+<a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>            <span class="n">conn</span><span class="o">.</span><span class="n">send_command</span><span class="p">,</span>
+<a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>            <span class="n">cmd</span><span class="p">,</span>
+<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>            <span class="n">expect_string</span><span class="o">=</span><span class="n">expect</span><span class="p">,</span>
+<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>            <span class="n">strip_prompt</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>            <span class="n">strip_command</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+<a id="__codelineno-15-18" name="__codelineno-15-18" href="#__codelineno-15-18"></a>        <span class="p">)</span>
+<a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a>        <span class="n">output</span> <span class="o">+=</span> <span class="n">chunk</span>
+<a id="__codelineno-15-20" name="__codelineno-15-20" href="#__codelineno-15-20"></a>    <span class="k">return</span> <span class="n">CommandResult</span><span class="p">(</span><span class="n">output</span><span class="o">=</span><span class="n">output</span><span class="p">,</span> <span class="o">...</span><span class="p">)</span>
+</code></pre></div>
+<p>This is not 100% identical - Scrapli's <code>send_interactive</code> handles <code>hidden</code> (password prompts) by suppressing echo verification - but it is close enough for Huginn's current job usage. If exact parity is needed, a lower-level <code>write_channel</code> + <code>read_until_pattern</code> implementation can be swapped in.</p>
+<p><strong>Timeout handling:</strong> Scrapli's <code>timeout_ops</code> and <code>timeout_transport</code> options map to Netmiko's <code>conn_timeout</code>, <code>auth_timeout</code>, <code>banner_timeout</code>, <code>read_timeout_override</code>, and per-call <code>read_timeout</code> / <code>timeout</code> args. The broker should translate <code>timeout_ops</code> → <code>read_timeout_override</code> or per-call <code>read_timeout</code>.</p>
+<h4 id="646-ssh-key-known-hosts-handling">6.4.6 SSH Key &amp; Known Hosts Handling<a class="headerlink" href="#646-ssh-key-known-hosts-handling" title="Permanent link">&para;</a></h4>
+<p>Strict checking requires a trusted key. With <code>ssh_known_hosts_file: true</code>, Scrapli searches the user's file and then the system file. Netmiko uses Paramiko's <code>RejectPolicy</code> and loads the user's known hosts by default. Setting <code>auth_strict_key: false</code> allows unknown hosts.</p>
+<p>Huginn maps an <code>ssh_known_hosts_file</code> path to Netmiko's <code>alt_host_keys</code> and <code>alt_key_file</code>. Explicit Netmiko settings take precedence. See <a href="../../reference/testbed/#ssh-host-key-verification">SSH host key verification</a> for the lookup order on both backends.</p>
+<h3 id="65-proposed-file-layout">6.5 Proposed File Layout<a class="headerlink" href="#65-proposed-file-layout" title="Permanent link">&para;</a></h3>
+<p>Keeping changes minimal and co-located with the existing broker:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>src/huginn/brokers/
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>├── __init__.py              # re-exports SSHBroker (unchanged external API)
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>├── protocol.py              # unchanged
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>├── exceptions.py            # unchanged
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>├── ssh.py                   # SSHBroker now selects backend; delegates to _backends
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>├── _ssh_platform.py         # NEW: OS_TO_SCRAPLI_PLATFORM, OS_TO_NETMIKO_DEVICE_TYPE, _get_platform()
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a>├── _scrapli_auth.py         # existing (scrapli credential translation)
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>├── _scrapli_errors.py       # existing (scrapli error translation)
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>├── _netmiko_auth.py         # NEW: build_netmiko_device_dict()
+<a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a>├── _netmiko_errors.py       # NEW: translate_netmiko_*()
+<a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a>├── _backends/
+<a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a>│   ├── __init__.py
+<a id="__codelineno-16-13" name="__codelineno-16-13" href="#__codelineno-16-13"></a>│   ├── scrapli_backend.py   # NEW: ScrapliBackend (extracted from current ssh.py)
+<a id="__codelineno-16-14" name="__codelineno-16-14" href="#__codelineno-16-14"></a>│   └── netmiko_backend.py   # NEW: NetmikoBackend (sync Paramiko via to_thread)
+<a id="__codelineno-16-15" name="__codelineno-16-15" href="#__codelineno-16-15"></a>├── http.py                  # unchanged
+<a id="__codelineno-16-16" name="__codelineno-16-16" href="#__codelineno-16-16"></a>├── netconf.py               # unchanged (but see §6.7)
+<a id="__codelineno-16-17" name="__codelineno-16-17" href="#__codelineno-16-17"></a>└── null.py                  # unchanged
+<a id="__codelineno-16-18" name="__codelineno-16-18" href="#__codelineno-16-18"></a>
+<a id="__codelineno-16-19" name="__codelineno-16-19" href="#__codelineno-16-19"></a>tests/brokers/
+<a id="__codelineno-16-20" name="__codelineno-16-20" href="#__codelineno-16-20"></a>├── test_ssh.py              # parameterized over both backends (or split)
+<a id="__codelineno-16-21" name="__codelineno-16-21" href="#__codelineno-16-21"></a>├── test_ssh_scrapli.py      # NEW: scrapli-specific path (mocked AsyncScrapli)
+<a id="__codelineno-16-22" name="__codelineno-16-22" href="#__codelineno-16-22"></a>├── test_ssh_netmiko.py      # NEW: netmiko-specific path (mocked ConnectHandler)
+<a id="__codelineno-16-23" name="__codelineno-16-23" href="#__codelineno-16-23"></a>├── test_netmiko_auth.py     # NEW: device dict translation
+<a id="__codelineno-16-24" name="__codelineno-16-24" href="#__codelineno-16-24"></a>├── test_netmiko_errors.py   # NEW: error translation
+<a id="__codelineno-16-25" name="__codelineno-16-25" href="#__codelineno-16-25"></a>└── ... (existing scrapli_auth / scrapli_open_errors stay)
+</code></pre></div>
+<p>The <code>_backends/</code> split is optional - the same code can live inline in <code>ssh.py</code> for a smaller diff. The split is recommended because <code>ssh.py</code> is already ~430 lines and adding a full second backend would double it.</p>
+<h3 id="66-configuration-ux">6.6 Configuration UX<a class="headerlink" href="#66-configuration-ux" title="Permanent link">&para;</a></h3>
+<h4 id="auto-detection-zero-config">Auto-detection (zero-config)<a class="headerlink" href="#auto-detection-zero-config" title="Permanent link">&para;</a></h4>
+<p>The simplest user experience is that nothing changes:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="c1"># testbed.yaml  -  works on both Linux and Windows</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="nt">devices</span><span class="p">:</span>
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="w">  </span><span class="nt">spine-01</span><span class="p">:</span>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">    </span><span class="nt">os</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nxos</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="w">    </span><span class="nt">credentials</span><span class="p">:</span>
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">      </span><span class="nt">default</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt"> username</span><span class="p">:</span><span class="w"> </span><span class="nv">admin</span><span class="p p-Indicator">,</span><span class="nt"> password</span><span class="p">:</span><span class="w"> </span><span class="nv">secret</span><span class="w"> </span><span class="p p-Indicator">}</span>
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="w">    </span><span class="nt">connections</span><span class="p">:</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="w">      </span><span class="nt">ssh</span><span class="p">:</span>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="w">        </span><span class="nt">protocol</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ssh</span>
+<a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="w">        </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10.1.1.1</span>
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="w">        </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">22</span>
+</code></pre></div>
+<ul>
+<li>On Linux/macOS: broker picks scrapli if available.</li>
+<li>On Windows: broker picks netmiko if available.</li>
+</ul>
+<p>This can be logged at <code>DEBUG</code> level ("SSHBroker selected netmiko backend on win32") so issues are diagnosable.</p>
+<h4 id="explicit-override">Explicit override<a class="headerlink" href="#explicit-override" title="Permanent link">&para;</a></h4>
+<p>For users who want to force a backend (testing, debugging, or a Linux user who prefers netmiko):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="nt">devices</span><span class="p">:</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">  </span><span class="nt">spine-01</span><span class="p">:</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">    </span><span class="nt">connections</span><span class="p">:</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="w">      </span><span class="nt">ssh</span><span class="p">:</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="w">        </span><span class="nt">protocol</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ssh</span>
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="w">        </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">10.1.1.1</span>
+<a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a><span class="w">        </span><span class="nt">ssh_transport</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">netmiko</span><span class="w">   </span><span class="c1"># or: scrapli, auto</span>
+</code></pre></div>
+<ul>
+<li><code>ssh_transport: auto</code> (default) - platform-detection.</li>
+<li><code>ssh_transport: scrapli</code> - fail if scrapli unavailable (actionable error: "scrapli not installed or not supported on win32; install with ...").</li>
+<li><code>ssh_transport: netmiko</code> - fail if netmiko unavailable.</li>
+</ul>
+<p>The option name <code>ssh_transport</code> is illustrative; <code>backend</code>, <code>driver</code>, or <code>ssh_driver</code> are alternatives. It must not collide with existing Scrapli/Netmiko options - <code>ssh_transport</code> is safe (not a known option for either).</p>
+<h3 id="67-netconf-on-windows">6.7 NETCONF on Windows<a class="headerlink" href="#67-netconf-on-windows" title="Permanent link">&para;</a></h3>
+<p>Huginn's <code>NETCONFBroker</code> also depends on scrapli (<code>scrapli_netconf[asyncssh]</code>). The same Windows analysis applies: it will fail on Windows with the new scrapli. Options:</p>
+<ol>
+<li><strong>Leave NETCONF Linux-only for now.</strong> Document that <code>protocol: netconf</code> connections are not supported on Windows. This matches the reality that most NETCONF consumers run on Linux anyway.</li>
+<li><strong>Add NETCONF over Netmiko?</strong> Netmiko itself does not support NETCONF - it is CLI-only. The Python NETCONF library that <em>does</em> work on Windows is <code>ncclient</code> (pure Python, <code>paramiko</code>-based, <code>OS Independent</code>). Adding Windows NETCONF would mean a separate <code>NETCONFBroker</code> variant using <code>ncclient</code>, not Netmiko.</li>
+<li><strong>Add <code>scrapli-netconf</code> Windows check:</strong> if <code>sys.platform == "win32"</code>, raise <code>ConnectionError("NETCONF broker not supported on Windows; use Linux/macOS or open an issue")</code> at <code>connect()</code> time, rather than failing at import.</li>
+</ol>
+<p>Recommendation: <strong>(1) for now</strong>, with an explicit error message. NETCONF-over-Windows is a separate investigation if users request it.</p>
+<h3 id="68-performance-and-concurrency">6.8 Performance and Concurrency<a class="headerlink" href="#68-performance-and-concurrency" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Thread-pool contention:</strong> Huginn's <code>RuntimeBroker</code> fans out <code>connect</code> + <code>execute</code> across all targets concurrently (<code>asyncio.gather</code>). Each Netmiko call now occupies a thread. With <code>N</code> devices and default <code>min(32, os.cpu_count()+4)</code> pool, up to ~36 Netmiko operations can be concurrent without queuing. For <code>N &lt;= 30</code> (typical for Huginn catalog tests), this is fine. For <code>N &gt;= 100</code>, consider a dedicated <code>ThreadPoolExecutor(max_workers=50)</code> passed to <code>loop.run_in_executor</code>.</li>
+<li><strong>Blocking <code>is_alive</code>:</strong> Paramiko's <code>is_alive</code> is non-blocking (checks transport state), so it does not need <code>to_thread</code>.</li>
+<li><strong>Paramiko on Windows:</strong> Paramiko's <code>Transport</code> uses <code>select.select</code> on sockets - works on Windows (unlike <code>select.poll</code>/<code>epoll</code>). No known Windows-specific Paramiko SSH bug that would affect Huginn.</li>
+</ul>
+<h3 id="69-testing-strategy">6.9 Testing Strategy<a class="headerlink" href="#69-testing-strategy" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Unit tests:</strong> mock <code>ConnectHandler</code> / <code>BaseConnection</code> (same pattern as <code>tests/brokers/test_ssh.py</code> mocks <code>AsyncScrapli</code>). Parameterize platform-mapping tests over both backends. Example: <code>test_connect_success[scrapli]</code> + <code>test_connect_success[netmiko]</code>.</li>
+<li><strong>Auth translation tests:</strong> mirror <code>tests/brokers/test_scrapli_auth.py</code> with <code>test_netmiko_auth.py</code> - verify <code>username</code>/<code>password</code>/<code>private_key</code>/<code>ssh_transport</code>/<code>auth_strict_key</code> translation, <code>use_default_keys</code> handling, and <code>ConnectionError</code> on malformed <code>transport_options</code>.</li>
+<li><strong>Error translation tests:</strong> mirror <code>tests/brokers/test_scrapli_open_errors.py</code> with <code>test_netmiko_open_errors.py</code> - verify <code>NetmikoAuthenticationException</code> → <code>AuthenticationError</code>, etc.</li>
+<li><strong>Async bridging sanity:</strong> a simple test that <code>await broker.connect()</code> + <code>await broker.execute()</code> still behaves as coroutines when the backend is netmiko (i.e., <code>to_thread</code> is actually used - can be asserted by patching <code>asyncio.to_thread</code>).</li>
+<li><strong>Integration / live device:</strong> reuse the existing manual testbed against a Cisco IOS-XE or NX-OS device; run the same job on Linux (scrapli path) and Windows (netmiko path) and compare outputs.</li>
+<li><strong>CI matrix:</strong> add Windows runner to CI for at least one job (<code>uv run pytest tests/brokers/test_ssh_netmiko.py</code>) - GitHub Actions <code>windows-latest</code> is sufficient. This prevents re-introducing a Windows regression.</li>
+</ul>
+<h2 id="7-risks-and-open-questions">7. Risks and Open Questions<a class="headerlink" href="#7-risks-and-open-questions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Impact</th>
+<th>Mitigation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>send_interactive</code> fidelity gap</strong></td>
+<td>Interactive jobs (e.g., <code>copy</code> prompts) may behave differently</td>
+<td>Implement via <code>send_multiline</code> + verify against existing jobs that use <code>send_interactive</code>; add fallback to <code>write_channel</code>/<code>read_until_pattern</code> if needed</td>
+</tr>
+<tr>
+<td><strong>SSH agent / key-file differences on Windows</strong></td>
+<td>Windows OpenSSH agent integration is weaker; <code>Pageant</code> (PuTTY) not used by Paramiko</td>
+<td>Document that <code>private_key</code> must be a file path; <code>use_default_keys</code> semantics differ - default to <code>allow_agent=False</code> on Windows too</td>
+</tr>
+<tr>
+<td><strong>Timeout semantics differ</strong></td>
+<td>Scrapli's <code>timeout_ops</code> vs Netmiko's <code>read_timeout</code> + <code>conn_timeout</code> + <code>auth_timeout</code> may cause flaky jobs</td>
+<td>Translate <code>timeout_ops</code> → <code>read_timeout</code>/<code>timeout</code>; keep defaults conservative (10s → 60s)</td>
+</tr>
+<tr>
+<td><strong>Thread-pool exhaustion with many devices</strong></td>
+<td>100+ concurrent Netmiko calls could queue</td>
+<td>Use dedicated <code>ThreadPoolExecutor</code> if needed; document the limit</td>
+</tr>
+<tr>
+<td><strong><code>paramiko</code> vs <code>asyncssh</code> host-key handling</strong></td>
+<td>Users who set <code>auth_strict_key: false</code> expect the same behavior</td>
+<td>Test strict checking, known host loading and the explicit opt-out</td>
+</tr>
+<tr>
+<td><strong>Netmiko <code>device_type</code> coverage</strong></td>
+<td>Huginn's 7 <code>os</code> values are covered, but future <code>os</code> values may need Netmiko support</td>
+<td>Keep <code>OS_TO_NETMIKO_DEVICE_TYPE</code> alongside <code>OS_TO_SCRAPLI_PLATFORM</code>; fail fast with "Unsupported OS 'xyz'. Supported: ..."</td>
+</tr>
+<tr>
+<td><strong>Dependency bloat on Linux</strong></td>
+<td>Adding <code>netmiko</code> everywhere adds <code>paramiko</code> + <code>cryptography</code> (~30 MB)</td>
+<td>Use environment markers (<code>; sys_platform == 'win32'</code>) so Linux installs are unchanged</td>
+</tr>
+<tr>
+<td><strong>Scrapli cap remains</strong></td>
+<td>Even with Netmiko on Windows, Linux still needs <code>&lt;2026.10</code> unless we port to libscrapli</td>
+<td>Treat Netmiko-on-Windows and libscrapli-port as independent tracks - Netmiko unblocks Windows now; libscrapli port unblocks Linux for future scrapli features</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Open questions for the team:</strong></p>
+<ol>
+<li><strong>Is <code>send_interactive</code> actually used in production jobs?</strong> If not, the largest fidelity gap is moot. Search <code>huginn</code> jobs + <code>tac-catalog</code> for <code>send_interactive</code> / <code>interact_events</code>.</li>
+<li><strong>Should the Windows fallback be opt-in or automatic?</strong> Automatic is friendlier but may surprise Linux users who have both libraries installed. The <code>ssh_transport</code> override covers the surprise.</li>
+<li><strong>Should <code>pyproject.toml</code> cap scrapli at <code>&lt;2026.10</code> indefinitely, or track a <code>scrapli-win</code> extra?</strong> The cap can remain for Linux; Windows simply does not install scrapli.</li>
+<li><strong>Who tests on Windows?</strong> Identify a Windows runner or a team member's workstation for live-device validation.</li>
+<li><strong>NETCONF on Windows - is it needed?</strong> If yes, <code>ncclient</code> is the right library, not Netmiko.</li>
+</ol>
+<h2 id="8-recommended-next-steps">8. Recommended Next Steps<a class="headerlink" href="#8-recommended-next-steps" title="Permanent link">&para;</a></h2>
+<h3 id="immediate-no-code-change-required">Immediate (no code change required)<a class="headerlink" href="#immediate-no-code-change-required" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] <strong>Accept this investigation</strong> - confirm that the team wants scrapli-preferred / netmiko-fallback and that Netmiko's Windows support claim is accepted.</li>
+<li>[ ] <strong>Answer the open questions</strong> (§7) - especially <code>send_interactive</code> usage and auto vs opt-in.</li>
+<li>[ ] <strong>Keep PR #362 closed / capped:</strong> do not merge the <code>&lt;2026.12</code> bump until the broker is ready. The <code>&lt;2026.10</code> cap stays as the safety net for Linux fresh installs.</li>
+</ul>
+<h3 id="proof-of-concept-pr-small-reversible">Proof-of-Concept PR (small, reversible)<a class="headerlink" href="#proof-of-concept-pr-small-reversible" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] Add <code>netmiko&gt;=4.8.0; sys_platform == "win32"</code> to <code>pyproject.toml</code> (and <code>uv.lock</code>).</li>
+<li>[ ] Implement the backend abstraction in <code>src/huginn/brokers/ssh.py</code> behind the <code>ssh_transport</code> option, defaulting to <code>auto</code> (platform detection).</li>
+<li>[ ] Extract <code>OS_TO_NETMIKO_DEVICE_TYPE</code> + <code>_netmiko_auth.py</code> + <code>_netmiko_errors.py</code>.</li>
+<li>[ ] Wrap Netmiko calls in <code>asyncio.to_thread</code>; translate exceptions.</li>
+<li>[ ] Add <code>tests/brokers/test_ssh_netmiko.py</code> (mocked) + <code>test_netmiko_auth.py</code>.</li>
+<li>[ ] Verify on a real device from both Linux and Windows.</li>
+<li>[ ] Document the new <code>ssh_transport</code> option in <code>docs/reference/testbed.md</code>.</li>
+</ul>
+<h3 id="follow-up-tracks-separate-from-this-pr">Follow-up tracks (separate from this PR)<a class="headerlink" href="#follow-up-tracks-separate-from-this-pr" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] <strong>Track A - libscrapli port (Issue #309):</strong> port <code>SSHBroker</code> + <code>NETCONFBroker</code> to the new scrapli API so Linux can eventually drop the <code>&lt;2026.10</code> cap. This is independent of the Windows fix.</li>
+<li>[ ] <strong>Track B - broker extraction:</strong> when <code>huginn-broker-conformance</code> is ready, split <code>ssh (scrapli)</code> and <code>ssh (netmiko)</code> into separate packages under <code>huginn.brokers</code> entry points.</li>
+</ul>
+<h2 id="9-appendix">9. Appendix<a class="headerlink" href="#9-appendix" title="Permanent link">&para;</a></h2>
+<h3 id="91-evidence-summary">9.1 Evidence Summary<a class="headerlink" href="#91-evidence-summary" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Claim</th>
+<th>Evidence</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Old scrapli worked on Windows (except <code>system</code> transport)</td>
+<td><code>scrapli/transport/plugins/system/transport.py:63</code> is the only <code>sys.platform == "win"</code> guard; <code>asyncssh</code> transport has none</td>
+<td>Installed wheel <code>scrapli-2026.2.20-py3-none-any.whl</code> inspected locally</td>
+</tr>
+<tr>
+<td>New scrapli does NOT support Windows</td>
+<td><code>build.zig: ffi_targets</code> = Linux + macOS only; CI = <code>build_linux.yaml</code> + <code>build_macos.yaml</code> only; PyPI wheels = 0 Windows wheels; classifiers = Linux + macOS only</td>
+<td><code>scrapli</code> <code>build.zig</code>, <code>libscrapli/.github/workflows/</code>, <code>pypi.org/pypi/scrapli/json</code></td>
+</tr>
+<tr>
+<td>Netmiko DOES support Windows</td>
+<td><code>py3-none-any</code> wheel; no OS classifier exclusion; no <code>win32</code> guard in <code>base_connection.py</code>; Paramiko <code>OS Independent</code>; <code>cryptography</code> ships <code>win_amd64</code> wheels</td>
+<td><code>pypi.org/pypi/netmiko/json</code>, <code>pypi.org/pypi/paramiko/json</code>, <code>netmiko/base_connection.py</code>, <code>netmiko/ssh_dispatcher.py</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="92-file-references-in-this-document">9.2 File References in This Document<a class="headerlink" href="#92-file-references-in-this-document" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>src/huginn/brokers/ssh.py:11-13,40-49,120-172</code></li>
+<li><code>src/huginn/brokers/_scrapli_auth.py:1-111</code></li>
+<li><code>src/huginn/brokers/_scrapli_errors.py:1-48</code></li>
+<li><code>src/huginn/brokers/netconf.py:36-42</code></li>
+<li><code>src/huginn/brokers/protocol.py:1-265</code></li>
+<li><code>src/huginn/brokers/exceptions.py:1-46</code></li>
+<li><code>docs/design/connection-broker.md:12-551</code></li>
+<li><code>docs/reference/testbed.md:224-312,656-671</code></li>
+<li><code>pyproject.toml:18-20</code></li>
+<li><code>uv.lock:898-930,2197-2220</code></li>
+</ul>
+<h3 id="93-changelog">9.3 Changelog<a class="headerlink" href="#93-changelog" title="Permanent link">&para;</a></h3>
+<ul>
+<li>2026-12-09 - Initial investigation.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.code.annotate", "navigation.instant", "navigation.instant.progress", "navigation.sections", "navigation.expand", "navigation.top", "search.highlight", "search.suggest", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
