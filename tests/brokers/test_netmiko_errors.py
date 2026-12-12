@@ -1,7 +1,9 @@
 """Tests for Netmiko error translation."""
 
+from unittest.mock import Mock
 
 import pytest
+from paramiko.ssh_exception import BadHostKeyException, SSHException
 
 from huginn.brokers import AuthenticationError, ConnectionError, TimeoutError
 from huginn.brokers._netmiko_errors import (
@@ -36,6 +38,29 @@ class TestTranslateNetmikoOpenError:
         except ImportError:
             pytest.skip("netmiko not installed")
 
+    @pytest.mark.parametrize(
+        "rejection",
+        [
+            SSHException("Server 'router' not found in known_hosts"),
+            BadHostKeyException("router", Mock(), Mock()),
+        ],
+    )
+    @pytest.mark.parametrize("wrapped", [True, False])
+    def test_host_key_rejection(self, rejection: SSHException, wrapped: bool) -> None:
+        """Identify direct and Netmiko-wrapped Paramiko host key failures."""
+        from netmiko.exceptions import NetmikoTimeoutException
+
+        error = rejection
+        if wrapped:
+            error = NetmikoTimeoutException("SSH connection failed")
+            error.__context__ = rejection
+
+        result = translate_netmiko_open_error(error, host="router")
+
+        assert isinstance(result, ConnectionError)
+        assert "host key" in str(result).lower()
+        assert "router" in str(result)
+
     def test_timeout_error(self) -> None:
         """Timeout becomes TimeoutError."""
         try:
@@ -61,7 +86,9 @@ class TestTranslateNetmikoOpenError:
 
     def test_generic_error_becomes_connection_error(self) -> None:
         """Unknown error becomes ConnectionError with host name."""
-        result = translate_netmiko_open_error(OSError("connection lost"), host="192.0.2.1")  # noqa: E501
+        result = translate_netmiko_open_error(
+            OSError("connection lost"), host="192.0.2.1"
+        )
         assert isinstance(result, ConnectionError)
         assert "192.0.2.1" in str(result)
 
@@ -90,7 +117,9 @@ class TestTranslateNetmikoCommandError:
         """Generic error becomes CommandError."""
         from huginn.brokers.exceptions import CommandError
 
-        result = translate_netmiko_command_error(RuntimeError("cmd failed"), host="router1")  # noqa: E501
+        result = translate_netmiko_command_error(
+            RuntimeError("cmd failed"), host="router1"
+        )
         assert isinstance(result, CommandError)
 
     def test_configuration_kind_becomes_configuration_error(self) -> None:

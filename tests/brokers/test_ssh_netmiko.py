@@ -51,7 +51,7 @@ def connection_handle() -> ConnectionHandle:
 
 
 def _netmiko_config(
-    os: str = "nxos",
+    os: str | None = "nxos",
     options: dict | None = None,
     credentials: dict | None = None,
 ) -> ConnectionConfig:
@@ -71,7 +71,9 @@ class TestNetmikoTransportSelection:
     """Backend selection via ssh_transport option."""
 
     @pytest.mark.asyncio
-    async def test_explicit_netmiko_uses_netmiko_backend(self, broker: SSHBroker) -> None:  # noqa: E501
+    async def test_explicit_netmiko_uses_netmiko_backend(
+        self, broker: SSHBroker
+    ) -> None:
         """ssh_transport: netmiko selects Netmiko even on non-Windows."""
         config = _netmiko_config()
         with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
@@ -85,7 +87,9 @@ class TestNetmikoTransportSelection:
             assert broker._backends["router1"] == "netmiko"
 
     @pytest.mark.asyncio
-    async def test_explicit_scrapli_uses_scrapli_backend(self, broker: SSHBroker) -> None:  # noqa: E501
+    async def test_explicit_scrapli_uses_scrapli_backend(
+        self, broker: SSHBroker
+    ) -> None:
         """ssh_transport: scrapli selects Scrapli even with Netmiko available."""
         from unittest.mock import AsyncMock
 
@@ -152,6 +156,8 @@ class TestNetmikoTransportSelection:
                 handle = await broker.connect(config)
 
                 mock_connect.assert_called_once()
+                assert mock_connect.call_args.kwargs["ssh_strict"] is True
+                assert mock_connect.call_args.kwargs["system_host_keys"] is True
                 assert handle.metadata["backend"] == "netmiko"
 
     def test_invalid_ssh_transport_raises(self, broker: SSHBroker) -> None:
@@ -200,16 +206,7 @@ class TestNetmikoPlatformMapping:
     @pytest.mark.asyncio
     async def test_missing_os_raises(self, broker: SSHBroker) -> None:
         """Missing OS raises ConnectionError."""
-        config = _netmiko_config(os=None)  # type: ignore[arg-type]
-        # Need to actually set os=None in config
-        config = ConnectionConfig(
-            device_name="router1",
-            host="192.0.2.10",
-            port=22,
-            os=None,
-            credentials={"username": "admin", "password": "secret"},
-            options={"ssh_transport": "netmiko"},
-        )
+        config = _netmiko_config(os=None)
         with pytest.raises(ConnectionError, match="OS must be specified"):
             await broker.connect(config)
 
@@ -247,14 +244,20 @@ class TestNetmikoConnect:
             assert handle.state == ConnectionState.CONNECTED
 
     @pytest.mark.asyncio
-    async def test_connect_passes_credentials_and_options(self, broker: SSHBroker) -> None:  # noqa: E501
+    async def test_connect_passes_credentials_and_options(
+        self, broker: SSHBroker
+    ) -> None:
         """Credentials and options are translated correctly."""
         config = ConnectionConfig(
             device_name="router1",
             host="192.0.2.10",
             port=22,
             os="ios",
-            credentials={"username": "admin", "password": "secret", "private_key": "/tmp/key"},  # noqa: E501
+            credentials={
+                "username": "admin",
+                "password": "secret",
+                "private_key": "/tmp/key",
+            },
             options={"ssh_transport": "netmiko", "conn_timeout": 30},
         )
         with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
@@ -310,7 +313,9 @@ class TestNetmikoConnect:
                 await broker.connect(connection_config)
 
     @pytest.mark.asyncio
-    async def test_connect_filters_scrapli_only_options(self, broker: SSHBroker) -> None:  # noqa: E501
+    async def test_connect_filters_scrapli_only_options(
+        self, broker: SSHBroker
+    ) -> None:
         """Scrapli-only options like transport_options are dropped."""
         config = ConnectionConfig(
             device_name="router1",
@@ -318,7 +323,10 @@ class TestNetmikoConnect:
             port=22,
             os="nxos",
             credentials={"username": "admin", "password": "secret"},
-            options={"ssh_transport": "netmiko", "transport_options": {"asyncssh": {"foo": "bar"}}},  # noqa: E501
+            options={
+                "ssh_transport": "netmiko",
+                "transport_options": {"asyncssh": {"foo": "bar"}},
+            },
         )
         with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
             mock_conn = MagicMock()

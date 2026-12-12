@@ -5,7 +5,8 @@ Netmiko's exception hierarchy (``netmiko.exceptions``) wraps Paramiko's
 (``paramiko.ssh_exception``):
 
 * ``NetmikoAuthenticationException`` / ``AuthenticationException`` — bad creds
-* ``NetmikoTimeoutException`` — TCP / banner / auth timeout
+* ``NetmikoTimeoutException`` — TCP / banner / auth timeout or wrapped
+  Paramiko host key rejection
 * ``ConnectionException`` — generic connection failure
 * ``ReadTimeout`` — command read timed out (used for execute/configure paths)
 
@@ -46,7 +47,25 @@ def translate_netmiko_open_error(error: Exception, *, host: str) -> BrokerError:
             NetmikoAuthenticationException,
             NetmikoTimeoutException,
         )
-        from paramiko.ssh_exception import AuthenticationException as ParamikoAuthExc
+        from paramiko.ssh_exception import (
+            AuthenticationException as ParamikoAuthExc,
+            BadHostKeyException,
+            SSHException,
+        )
+
+        # Netmiko wraps Paramiko SSH exceptions in NetmikoTimeoutException.
+        # RejectPolicy uses a plain SSHException for an unknown host.
+        for cause in (error, error.__cause__, error.__context__):
+            if isinstance(cause, BadHostKeyException):
+                return ConnectionError(
+                    f"SSH host key rejected for {host}: key does not match known_hosts"
+                )
+            if isinstance(cause, SSHException) and "not found in known_hosts" in str(
+                cause
+            ):
+                return ConnectionError(
+                    f"SSH host key rejected for {host}: host not found in known_hosts"
+                )
 
         if isinstance(error, NetmikoAuthenticationException | ParamikoAuthExc):
             return AuthenticationError(f"Authentication failed for {host}: {error}")

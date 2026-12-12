@@ -299,9 +299,12 @@ class SSHBroker:
 
     async def _connect_scrapli(self, config: ConnectionConfig) -> ConnectionHandle:
         """Connect via Scrapli (asyncssh)."""
-        assert _SCRAPLI_AVAILABLE and _SCRAPLI_HELPERS_AVAILABLE
-        assert build_auth_kwargs is not None
-        assert translate_open_error is not None
+        if (
+            AsyncScrapli is None
+            or build_auth_kwargs is None
+            or translate_open_error is None
+        ):
+            raise ConnectionError("Scrapli SSH backend is unavailable")
 
         platform = self._get_scrapli_platform(config.os)
 
@@ -339,13 +342,13 @@ class SSHBroker:
 
     async def _connect_netmiko(self, config: ConnectionConfig) -> ConnectionHandle:
         """Connect via Netmiko (Paramiko) — blocking calls wrapped in to_thread."""
-        assert _NETMIKO_AVAILABLE
-        assert ConnectHandler is not None
+        if ConnectHandler is None:
+            raise ConnectionError("Netmiko SSH backend is unavailable")
 
         device_type = self._get_netmiko_device_type(config.os)
 
         # build_netmiko_device_dict handles ssh_transport, use_default_keys,
-        # auth_strict_key translation, and dropping Scrapli-only keys.
+        # host key verification options, and dropping Scrapli-only keys.
         device = build_netmiko_device_dict(
             host=config.host,
             port=config.port,

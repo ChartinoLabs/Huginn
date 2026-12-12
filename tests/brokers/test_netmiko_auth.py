@@ -1,5 +1,7 @@
 """Tests for Netmiko device dict building."""
 
+import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -26,7 +28,11 @@ def _device(
 
 
 PASSWORD_ONLY = {"username": "admin", "password": "secret"}
-WITH_KEY = {"username": "admin", "password": "secret", "private_key": "/home/admin/.ssh/id_rsa"}  # noqa: E501
+WITH_KEY = {
+    "username": "admin",
+    "password": "secret",
+    "private_key": "/home/admin/.ssh/id_rsa",
+}
 
 
 class TestBuildNetmikoDeviceDict:
@@ -111,13 +117,37 @@ class TestBuildNetmikoDeviceDict:
         d = _device(PASSWORD_ONLY, {"auth_strict_key": False})
 
         assert d["ssh_strict"] is False
+        assert d["system_host_keys"] is False
         assert "auth_strict_key" not in d
 
-    def test_auth_strict_key_true_translated(self) -> None:
-        """auth_strict_key: true maps to ssh_strict: true."""
-        d = _device(PASSWORD_ONLY, {"auth_strict_key": True})
+    @pytest.mark.parametrize("options", [{}, {"auth_strict_key": True}])
+    def test_strict_loads_known_hosts(self, options: dict[str, bool]) -> None:
+        """By default and with explicit strict checking, load trusted host keys."""
+        d = _device(PASSWORD_ONLY, options)
 
         assert d["ssh_strict"] is True
+        assert d["system_host_keys"] is True
+        assert "auth_strict_key" not in d
+
+    def test_netmiko_host_key_options_win(self) -> None:
+        """Each explicit backend option takes precedence over translation."""
+        overrides = {
+            "ssh_strict": False,
+            "system_host_keys": False,
+            "alt_host_keys": False,
+            "alt_key_file": "native_hosts",
+        }
+        options = {
+            "auth_strict_key": True,
+            "ssh_known_hosts_file": "lab_hosts",
+            **overrides,
+        }
+        d = _device(PASSWORD_ONLY, options)
+
+        for key, value in overrides.items():
+            assert d[key] == value
+        assert "ssh_known_hosts_file" not in d
+        assert options["ssh_known_hosts_file"] == "lab_hosts"
 
     def test_invalid_auth_strict_key_raises(self) -> None:
         """Non-boolean auth_strict_key is rejected."""
@@ -126,7 +156,9 @@ class TestBuildNetmikoDeviceDict:
 
     def test_transport_options_is_dropped(self) -> None:
         """Scrapli's transport_options is dropped for Netmiko."""
-        d = _device(PASSWORD_ONLY, {"transport_options": {"asyncssh": {"client_keys": None}}})  # noqa: E501
+        d = _device(
+            PASSWORD_ONLY, {"transport_options": {"asyncssh": {"client_keys": None}}}
+        )
 
         assert "transport_options" not in d
 
@@ -137,9 +169,45 @@ class TestBuildNetmikoDeviceDict:
         assert d["conn_timeout"] == 10
         assert d["banner_timeout"] == 15
 
-    def test_ssh_config_file_and_known_hosts_dropped(self) -> None:
-        """Scrapli-only file options are dropped."""
-        d = _device(PASSWORD_ONLY, {"ssh_config_file": "/tmp/config", "ssh_known_hosts_file": "/tmp/hosts"})  # noqa: E501
+    def test_ssh_known_hosts_file_translated(self, tmp_path: Path) -> None:
+        """Netmiko reads a user-specified known_hosts file."""
+        hosts = tmp_path / "known_hosts"
+        hosts.touch()
+        d = _device(
+            PASSWORD_ONLY,
+            {"ssh_config_file": "/tmp/config", "ssh_known_hosts_file": str(hosts)},
+        )
 
         assert "ssh_config_file" not in d
         assert "ssh_known_hosts_file" not in d
+        assert d["alt_host_keys"] is True
+        assert d["alt_key_file"] == str(hosts)
+
+    @pytest.mark.parametrize("lookup", [True, False])
+    def test_known_hosts_default_lookup(self, lookup: bool) -> None:
+        """A boolean lookup option controls file loading independently of policy."""
+        d = _device(PASSWORD_ONLY, {"ssh_known_hosts_file": lookup})
+
+        assert d["ssh_strict"] is True
+        assert d["system_host_keys"] is lookup
+        assert "alt_key_file" not in d
+        assert "ssh_known_hosts_file" not in d
+
+    def test_invalid_known_hosts_option_raises(self) -> None:
+        """Do not silently drop a malformed host key setting."""
+        with pytest.raises(ConnectionError, match="ssh_known_hosts_file"):
+            _device(PASSWORD_ONLY, {"ssh_known_hosts_file": 123})
+
+    def test_missing_known_hosts_file_warns(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Warn when Netmiko would silently skip a missing known_hosts file."""
+        monkeypatch.setattr(logging.getLogger("huginn"), "propagate", True)
+        path = tmp_path / "missing"
+        d = _device(PASSWORD_ONLY, {"ssh_known_hosts_file": str(path)})
+
+        assert d["ssh_strict"] is True
+        assert str(path) in caplog.text

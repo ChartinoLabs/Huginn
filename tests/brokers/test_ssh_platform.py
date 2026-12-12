@@ -56,7 +56,9 @@ class TestNetmikoDeviceTypeMapping:
 
     def test_scrapli_and_netmiko_cover_same_os_values(self) -> None:
         """Both backends support the same set of Huginn OS identifiers."""
-        assert set(OS_TO_SCRAPLI_PLATFORM.keys()) == set(OS_TO_NETMIKO_DEVICE_TYPE.keys())  # noqa: E501
+        assert set(OS_TO_SCRAPLI_PLATFORM.keys()) == set(
+            OS_TO_NETMIKO_DEVICE_TYPE.keys()
+        )
 
     # Spot checks for known translations (in case dict is refactored)
     def test_ios_maps_to_cisco_ios(self) -> None:

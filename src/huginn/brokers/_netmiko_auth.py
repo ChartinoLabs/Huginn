@@ -9,13 +9,16 @@ Key differences from the Scrapli path (``_scrapli_auth.build_auth_kwargs``):
 * Scrapli's ``auth_private_key`` + ``transport_options.asyncssh.client_keys``
   dance is replaced by Netmiko's ``key_file`` / ``pkey`` / ``use_keys`` /
   ``allow_agent``.
-* Scrapli's ``auth_strict_key`` becomes Netmiko's ``ssh_strict``.
+* ``auth_strict_key`` sets both ``ssh_strict`` and ``system_host_keys``.
+* An ``ssh_known_hosts_file`` path supplies Netmiko's alternate host keys.
 * ``use_default_keys`` is reinterpreted for Paramiko's key/agent handling.
 * ``transport_options`` is Netmiko-agnostic and is dropped (with a warning
   for ``transport_options.asyncssh`` which has no Netmiko equivalent) rather
   than forwarded.
 """
 
+import logging
+from pathlib import Path
 from typing import Any
 
 from huginn.brokers.exceptions import ConnectionError
@@ -27,18 +30,34 @@ USE_DEFAULT_KEYS_OPTION = "use_default_keys"
 SSH_TRANSPORT_OPTION = "ssh_transport"
 VALID_SSH_TRANSPORTS = frozenset({"auto", "scrapli", "netmiko"})
 
-# Options that are Scrapli-specific and must be translated or dropped for
-# Netmiko. ``auth_strict_key`` is translated to ``ssh_strict``; the rest are
-# ignored with no error so that a testbed that works with Scrapli does not
-# suddenly fail with Netmiko when the option is harmless.
-_SCRAPLI_ONLY_OPTIONS = frozenset(
-    {
-        "auth_strict_key",
-        "transport_options",
-        "ssh_config_file",
-        "ssh_known_hosts_file",
-    }
-)
+
+def _translate_host_key_options(options: dict[str, Any]) -> None:
+    """Translate host key settings on a copy, keeping explicit Netmiko options."""
+    strict = options.pop("auth_strict_key", True)
+    if not isinstance(strict, bool):
+        raise ConnectionError(
+            f"Connection option 'auth_strict_key' must be true or false, got {strict!r}"
+        )
+
+    # RejectPolicy needs a source of trusted keys. Paramiko's system lookup
+    # reads the current user's ~/.ssh/known_hosts.
+    hosts = options.pop("ssh_known_hosts_file", strict)
+    if not isinstance(hosts, (str, bool)):
+        raise ConnectionError(
+            "Connection option 'ssh_known_hosts_file' must be a path or boolean"
+        )
+    options.setdefault("ssh_strict", strict)
+    options.setdefault("system_host_keys", hosts if isinstance(hosts, bool) else strict)
+    if isinstance(hosts, str) and hosts:
+        options.setdefault("alt_host_keys", True)
+        if "alt_key_file" not in options:
+            path = Path(hosts).expanduser()
+            options["alt_key_file"] = str(path)
+            if options["alt_host_keys"] and not path.is_file():
+                logging.getLogger(__name__).warning(
+                    "Netmiko cannot load ssh_known_hosts_file '%s': file not found",
+                    path,
+                )
 
 
 def build_netmiko_device_dict(
@@ -52,8 +71,8 @@ def build_netmiko_device_dict(
 
     Credentials become ``username`` / ``password`` / ``key_file``. Connection
     options are merged after translation. ``ssh_transport`` and
-    ``use_default_keys`` are consumed; ``auth_strict_key`` is translated to
-    ``ssh_strict``; ``transport_options`` is dropped (it is Scrapli-specific).
+    ``use_default_keys`` are consumed. Host key verification defaults to strict.
+    Scrapli-specific ``transport_options`` are dropped.
 
     Args:
         host: Device hostname or IP.
@@ -69,8 +88,8 @@ def build_netmiko_device_dict(
         The kwargs to pass to ``netmiko.ConnectHandler``.
 
     Raises:
-        ConnectionError: If ``use_default_keys`` or ``ssh_transport`` have
-            invalid types/values, or ``auth_strict_key`` is not a bool.
+        ConnectionError: If the transport, key or host verification options
+            have invalid types or values.
     """
     device: dict[str, Any] = {
         "device_type": device_type,
@@ -112,19 +131,7 @@ def build_netmiko_device_dict(
             f"false, got {use_default_keys!r}"
         )
 
-    # Translate Scrapli's auth_strict_key -> Netmiko's ssh_strict.
-    # Both control host-key verification strictness; defaults differ but the
-    # semantics are equivalent for Huginn's use case (auth_strict_key defaults
-    # to true in Scrapli; ssh_strict defaults to false in Netmiko — Huginn
-    # users commonly set auth_strict_key: false to accept unknown hosts).
-    if "auth_strict_key" in passthrough:
-        value = passthrough.pop("auth_strict_key")
-        if not isinstance(value, bool):
-            raise ConnectionError(
-                f"Connection option 'auth_strict_key' must be true or false, "
-                f"got {value!r}"
-            )
-        device["ssh_strict"] = value
+    _translate_host_key_options(passthrough)
 
     # use_default_keys handling for Netmiko/Paramiko:
     # - use_default_keys=True  -> allow_agent=True, use_keys defaults (try
@@ -149,7 +156,6 @@ def build_netmiko_device_dict(
     # does not get a confusing error about transport_options being invalid.
     passthrough.pop("transport_options", None)
     passthrough.pop("ssh_config_file", None)
-    passthrough.pop("ssh_known_hosts_file", None)
 
     # Remaining options are passed through to ConnectHandler. This includes
     # timeout-related keys (timeout, conn_timeout, auth_timeout,
