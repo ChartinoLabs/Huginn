@@ -5,7 +5,7 @@ import copy
 import traceback
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -1275,7 +1275,10 @@ async def _execute_group_tests_serial(
     """Execute tests in group order, one at a time."""
     executed_tests: list[ExecutedTestCase] = []
     for test_id in group.tests:
-        test_case_definition = test_plan.test_cases[test_id]
+        test_case_definition = replace(
+            test_plan.test_cases[test_id],
+            fail_on_new=test_plan.resolve_fail_on_new(group, test_id),
+        )
         executed_tests.append(
             await _execute_test_case(
                 scenario_name=scenario_name,
@@ -1319,7 +1322,10 @@ async def _execute_group_tests_parallel(
     tasks: list[asyncio.Task[tuple[int, ExecutedTestCase]]] = []
 
     for index, test_id in enumerate(group.tests):
-        test_case_definition = test_plan.test_cases[test_id]
+        test_case_definition = replace(
+            test_plan.test_cases[test_id],
+            fail_on_new=test_plan.resolve_fail_on_new(group, test_id),
+        )
         tasks.append(
             asyncio.create_task(
                 _execute_test_case_with_optional_semaphore(
@@ -1650,6 +1656,30 @@ def _plan_executions(
                 error=execution.planning_error,
             )
         planned[test_case.test_id] = execution
+    referenced_groups = {
+        name
+        for scenario in test_plan.scenarios.values()
+        for phase in scenario.phases.values()
+        for name in phase.test_case_groups
+    }
+    unsupported: set[str] = set()
+    for name in referenced_groups:
+        group = test_plan.test_case_groups[name]
+        for test_id in group.tests:
+            job = planned[test_id].test_case_class
+            if (
+                job is not None
+                and not job.supports_fail_on_new
+                and test_plan.resolve_fail_on_new(group, test_id)
+            ):
+                unsupported.add(test_id)
+    if unsupported:
+        message = "Jobs do not support fail_on_new for tests " + ", ".join(
+            sorted(unsupported)
+        )
+        log_warning(output, message)
+        if output is not None:
+            output.warning(message)
     return planned
 
 
@@ -1979,6 +2009,7 @@ async def _execute_test_case_once(
         scenario=scenario_name,
         phase=phase.identifier,
         test_case_group=group.identifier,
+        fail_on_new=bool(definition.fail_on_new),
     )
 
     if planned.planning_error is not None:

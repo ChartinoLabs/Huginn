@@ -15,7 +15,7 @@ REDUNDANT_TEST_CASE_WARNING_CODE = "redundant_test_case"
 def find_redundant_test_cases(
     *,
     test_plan: TestPlan,
-    targets_by_test_id: Mapping[str, Iterable[Sequence[str]]],
+    targets_by_test_id: Mapping[str, Iterable[tuple[bool, Sequence[str]]]],
     parameters_dir: Path,
 ) -> list[list[str]]:
     """Return groups of test IDs that always produce the same result.
@@ -30,7 +30,7 @@ def find_redundant_test_cases(
     from their originals only in learned parameters, so that a post-change
     phase can expect a different state, and those are not copies.
 
-    ``targets_by_test_id`` maps each referenced test ID to the device names it
+    ``targets_by_test_id`` maps each referenced test ID to the strictness and devices it
     resolves to at each reference. A test ID whose parameter file cannot be
     read is left out, since execution reports that error itself.
     """
@@ -60,7 +60,7 @@ def describe_redundant_test_cases(test_plan: TestPlan, test_ids: list[str]) -> s
 def _copy_key(
     *,
     case: TestCaseDefinition,
-    targets: Iterable[Sequence[str]],
+    targets: Iterable[tuple[bool, Sequence[str]]],
     parameters_dir: Path,
 ) -> str | None:
     """Serialize everything that decides a test case's result, or ``None``."""
@@ -68,13 +68,17 @@ def _copy_key(
         parameters = load_test_case_parameters(parameters_dir, case.test_id)
     except ParameterStoreError:
         return None
+    references = [(strict, tuple(sorted(names))) for strict, names in targets]
+    # When the policy varies, preserve which reference used each setting.
+    if len({strict for strict, _ in references}) <= 1:
+        references = sorted(set(references))
     return json.dumps(
         {
             "job": case.job,
             "target": asdict(case.target) if case.target is not None else None,
             "metadata": case.metadata,
             "is_automated": case.is_automated,
-            "resolved_targets": sorted({tuple(sorted(names)) for names in targets}),
+            "resolved_targets": references,
             "parameters": parameters,
         },
         sort_keys=True,

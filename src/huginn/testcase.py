@@ -1,7 +1,7 @@
 """Base test case definition for Huginn jobs."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar, cast
 
@@ -23,18 +23,18 @@ ParametersT = TypeVar("ParametersT", bound=Mapping[str, object])
 _DEFAULT_GATHER_STATE_NA_REASON = "No applicable data for this test"
 
 
-def _gather_state_na_reason(context: Context, device_name: str) -> str:
+def _gather_state_na_reason(context: Context, device_name: str) -> str | None:
     """Return the reason the job gave when it marked a device N/A.
 
     Uses the text after the device name in the first NOT_APPLICABLE check
-    that starts with it, or a generic reason when there is none.
+    that starts with it, or None when there is none.
     """
     for check in context.results.checks:
         if check.status == ResultStatus.NOT_APPLICABLE.value and (
             check.message.startswith(device_name)
         ):
             return check.message[len(device_name) :].lstrip(": ")
-    return _DEFAULT_GATHER_STATE_NA_REASON
+    return None
 
 
 @dataclass
@@ -48,6 +48,7 @@ class CommandSupportResult:
 class TestCase(ABC):
     """Abstract base class for Huginn test jobs."""
 
+    supports_fail_on_new: bool = False
     required_brokers: set[BrokerType] = {BrokerType.SSH}
 
     @abstractmethod
@@ -103,7 +104,10 @@ class LearningTestCase(TestCase, Generic[ParametersT], ABC):
             return
 
         if context.mode == ExecutionMode.LEARNING:
-            await context.parameters.save(current_state)
+            payload: Mapping[str, object] = current_state
+            if self.supports_fail_on_new and dropped:
+                payload = {**current_state, "devices_without_data": dropped}
+            await context.parameters.save(payload)
             all_not_applicable = (
                 callable(derive_status)
                 and derive_status() == ResultStatus.NOT_APPLICABLE
@@ -117,6 +121,11 @@ class LearningTestCase(TestCase, Generic[ParametersT], ABC):
 
         if expected_state is None:
             expected_state = cast(ParametersT, await context.parameters.load())
+        if self.supports_fail_on_new and "devices_without_data" in expected_state:
+            expected = dict(expected_state)
+            empty = cast(list[str], expected.pop("devices_without_data"))
+            expected_state = cast(ParametersT, expected)
+            current_state = self._check_empty_baselines(context, current_state, empty)
         self._record_gather_state_lost(context, dropped, expected_state)
         self._add_rendered_metadata_result(context=context, parameters=expected_state)
         await self.compare_state(
@@ -124,6 +133,55 @@ class LearningTestCase(TestCase, Generic[ParametersT], ABC):
             current=current_state,
             context=context,
         )
+
+    @staticmethod
+    def report_new_entries(context: Context, device: str, names: Iterable[str]) -> None:
+        """Report entries present now but absent from a learned device."""
+        entries = list(names)
+        if context.fail_on_new:
+            for name in entries:
+                context.results.add_result(
+                    ResultStatus.FAILED, f"{device}: new entry {name}"
+                )
+        elif entries:
+            label = "entry" if len(entries) == 1 else "entries"
+            preview = ", ".join(entries[:5])
+            if len(entries) > 5:
+                preview += ", ..."
+            context.results.add_result(
+                ResultStatus.INFO,
+                f"{device}: {len(entries)} new {label} not checked: {preview}",
+            )
+
+    @staticmethod
+    def _check_empty_baselines(
+        context: Context, current: ParametersT, empty: list[str]
+    ) -> ParametersT:
+        """Handle newly populated devices once, outside the job's comparison."""
+        devices = dict(cast(Mapping[str, object], current["devices"]))
+        for name in empty:
+            if name not in devices:
+                if (
+                    name in context.results.not_applicable_devices
+                    and _gather_state_na_reason(context, name) is None
+                ):
+                    context.results.add_result(
+                        ResultStatus.NOT_APPLICABLE,
+                        f"{name}: {context.results.not_applicable_devices[name]}",
+                    )
+                continue
+            del devices[name]
+            message = f"{name}: baseline had no data"
+            if context.fail_on_new:
+                context.results.add_result(
+                    ResultStatus.FAILED, message + " but new entries appeared"
+                )
+            else:
+                context.results.add_result(
+                    ResultStatus.PASSED, message + " and new entries were not checked"
+                )
+        context.targets = [t for t in context.targets if t.name in devices]
+        return cast(ParametersT, {**current, "devices": devices})
 
     async def _record_command_support(
         self,
@@ -228,7 +286,10 @@ class LearningTestCase(TestCase, Generic[ParametersT], ABC):
         not_applicable = context.results.not_applicable_devices
         for name in dropped:
             if name not in not_applicable:
-                not_applicable[name] = _gather_state_na_reason(context, name)
+                not_applicable[name] = (
+                    _gather_state_na_reason(context, name)
+                    or _DEFAULT_GATHER_STATE_NA_REASON
+                )
         return dropped
 
     def _record_gather_state_lost(

@@ -70,7 +70,7 @@ huginn run --mode testing --plan test_plan/
 
 ### Top-Level Metadata
 
-Top-level metadata (`name`, `description`, `data_model`) can be defined in any file within the test plan directory. There is no required file name or location.
+Top-level metadata (`name`, `description`, `fail_on_new`, `data_model`) can be defined in any file within the test plan directory. There is no required file name or location.
 
 ```yaml
 # test_plan/project.yaml (or any name you prefer)
@@ -96,6 +96,7 @@ When multiple files define the same section, the framework merges them according
 
 | Section            | Merge Strategy                             |
 | ------------------ | ------------------------------------------ |
+| `fail_on_new`      | Single definition only, error on duplicate |
 | `name`             | Single definition only; error on duplicate |
 | `description`      | Single definition only; error on duplicate |
 | `data_model`       | Single definition only; error on duplicate |
@@ -185,6 +186,7 @@ test_plan/
 ---
 name: <plan-name>                    # Optional: human-readable name
 description: <description>           # Optional: plan description
+fail_on_new: false                   # Optional: fail on additions
 
 data_model:                          # Optional: external data model
   path: <path/to/data/directory>
@@ -207,6 +209,34 @@ scenarios:                           # Required: end-to-end workflows
         test_case_groups: [<group>, ...]
         # Additional phase fields...
 ```
+
+### New entries in static tests
+
+Set `fail_on_new: true` to fail a supported static test when it finds entries absent from its learned baseline. **Turning this on for the whole plan can make one new interface fail many tests.** To limit the effect, enable it on a group or an individual test.
+
+```yaml
+fail_on_new: false
+test_case_groups:
+  edge-security:
+    fail_on_new: true
+    tests: [neighbors, critical-prefixes]
+test_cases:
+  neighbors:
+    title: Check neighbors
+    job: jobs/neighbors.py
+  critical-prefixes:
+    title: Check prefixes
+    job: jobs/prefixes.py
+    fail_on_new: false
+```
+
+Here, a new neighbor fails the test. A new prefix produces an informational check. Existing checks for missing entries and changed values still run.
+
+Use a YAML boolean. A test case setting wins, followed by the nearest group that sets it (innermost first), the plan setting and finally `false`. If several paths in a flattened group reach the same test and disagree, `true` wins across those paths. An explicit test case `false` still wins over every group. Scenarios and phases do not accept this setting.
+
+When a supported job checked a device during learning and found no data, the first entries on that device produce a failure with `true` or a pass explaining that the entries were unchecked with `false`. A device that stays empty remains `NOT_APPLICABLE`. Older parameter files and newly added devices have no record of an empty check, so the job's existing missing-baseline behavior applies.
+
+The runner warns once per run about tests that request `true` but whose jobs lack [support for new entries](../authoring/static-validation.md#checking-new-entries). Volatile jobs always lack this support.
 
 ### Test Cases
 
@@ -258,6 +288,7 @@ test_cases:
 | `target`       | dict         | No       | Targeting specification                               |
 | `priority`     | string       | No       | Priority label (for example, `high`)                  |
 | `category`     | string       | No       | Category label (for example, `routing`)               |
+| `fail_on_new`  | bool         | No       | Override group and plan settings for new entries      |
 | `is_automated` | bool         | No       | Whether the test case is automated (default: `true`)  |
 | `metadata`     | dict         | No       | Free-form key/value metadata                          |
 
@@ -464,6 +495,7 @@ test_case_groups:
 | `description`   | string       | No       | Group description, shown in `run.json` and the HTML report      |
 | `tests`         | list[string] | No       | List of test case IDs                                           |
 | `groups`        | list[string] | No       | List of test case group names to include                        |
+| `fail_on_new`   | bool         | No       | Override the parent group or plan setting for new entries       |
 | `exclude_tests` | list[string] | No       | Test case IDs to drop from the groups included through `groups` |
 | `tags`          | list[string] | No       | Group-level tags (additive with test case tags)                 |
 | `target`        | dict         | No       | Group-level targeting (intersected with test case targets)      |

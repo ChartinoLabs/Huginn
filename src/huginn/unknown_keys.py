@@ -17,11 +17,20 @@ from huginn.output import Output
 UNKNOWN_KEY_WARNING_CODE = "unknown_key"
 
 PLAN_KEYS = frozenset(
-    {"name", "description", "data_model", "test_cases", "test_case_groups", "scenarios"}
+    {
+        "fail_on_new",
+        "name",
+        "description",
+        "data_model",
+        "test_cases",
+        "test_case_groups",
+        "scenarios",
+    }
 )
 TEST_CASE_KEYS = frozenset(
     {
         "title",
+        "fail_on_new",
         "job",
         "description",
         "tags",
@@ -36,6 +45,7 @@ GROUP_KEYS = frozenset(
     {
         "name",
         "description",
+        "fail_on_new",
         "tests",
         "groups",
         "exclude_tests",

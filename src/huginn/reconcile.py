@@ -62,6 +62,7 @@ class NewGroupSpec:
     tags: list[str] = field(default_factory=list)
     path_groups: list[str] = field(default_factory=list)
     description: str | None = None
+    fail_on_new: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,7 @@ class PathGroupSpec:
     groups: list[str]
     target: TargetDefinition | None = None
     tags: list[str] = field(default_factory=list)
+    fail_on_new: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -299,6 +301,8 @@ def _serialize_test_case(
         "title": f"{original.title} ({scenario_name} {phase_name})",
         "job": original.job,
     }
+    if original.fail_on_new is not None:
+        tc_entry["fail_on_new"] = original.fail_on_new
     if original.tags:
         tc_entry["tags"] = list(original.tags)
     _add_target(tc_entry, original.target)
@@ -374,7 +378,7 @@ def _build_group_spec(
     direct_tests: list[str] = []
     for test_id, variant_id in variants:
         for path in original_group.paths_for(test_id):
-            if path.targets or path.tags:
+            if path.targets or path.tags or path.fail_on_new is not None:
                 path_groups.add(variant_id, path)
             else:
                 direct_tests.append(variant_id)
@@ -386,6 +390,7 @@ def _build_group_spec(
         tags=list(original_group.tags),
         path_groups=path_groups.heads(),
         description=original_group.description,
+        fail_on_new=original_group.fail_on_new,
     )
 
 
@@ -429,6 +434,7 @@ class _PathGroupBuilder:
                 groups=[] if innermost else [names[index + 1]],
                 target=target,
                 tags=list(path.tags) if innermost else [],
+                fail_on_new=path.fail_on_new if innermost else None,
             )
         self._chains.append((path, names))
 
@@ -451,10 +457,13 @@ class _PathGroupBuilder:
 
 
 def _same_path(first: InclusionPath, second: InclusionPath) -> bool:
-    """Return True when two paths apply the same targets and tags."""
-    return [target for _, target in first.targets] == [
-        target for _, target in second.targets
-    ] and set(first.tags) == set(second.tags)
+    """Compare targets, tags and the fail_on_new override."""
+    return (
+        [target for _, target in first.targets]
+        == [target for _, target in second.targets]
+        and set(first.tags) == set(second.tags)
+        and first.fail_on_new == second.fail_on_new
+    )
 
 
 def _build_phase_replacements(
@@ -663,6 +672,8 @@ def _serialize_group_spec(spec: NewGroupSpec) -> dict[str, object]:
         entry["tests"] = spec.tests
     if spec.tags:
         entry["tags"] = list(spec.tags)
+    if spec.fail_on_new is not None:
+        entry["fail_on_new"] = spec.fail_on_new
     _add_target(entry, spec.target)
     if spec.description is not None:
         entry["description"] = spec.description
@@ -678,6 +689,8 @@ def _serialize_path_group_spec(spec: PathGroupSpec) -> dict[str, object]:
         entry["tests"] = list(spec.tests)
     if spec.tags:
         entry["tags"] = list(spec.tags)
+    if spec.fail_on_new is not None:
+        entry["fail_on_new"] = spec.fail_on_new
     _add_target(entry, spec.target)
     return entry
 

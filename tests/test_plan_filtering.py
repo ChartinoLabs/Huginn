@@ -607,6 +607,7 @@ def _fully_populated_plan() -> models.TestPlan:
                 identifier="core",
                 name="Core checks",
                 description="Core description",
+                fail_on_new=False,
                 tests=["1.0.0", "2.0.0"],
                 tags=["core"],
                 target=target,
@@ -635,6 +636,7 @@ def _fully_populated_plan() -> models.TestPlan:
                 category="routing",
                 is_automated=False,
                 metadata={"owner": "netops"},
+                fail_on_new=True,
             ),
             "2.0.0": models.TestCaseDefinition(
                 test_id="2.0.0",
@@ -646,6 +648,7 @@ def _fully_populated_plan() -> models.TestPlan:
         name="Change plan",
         description="Validates a change window",
         data_model={"vrfs": ["blue"]},
+        fail_on_new=True,
     )
 
 

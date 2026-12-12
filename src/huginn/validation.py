@@ -312,9 +312,11 @@ def _redundant_test_case_issues(
     output: Output | None,
 ) -> list[ValidationIssue]:
     """Warn about groups of test cases that always produce the same result."""
-    targets_by_test_id: dict[str, list[list[str]]] = defaultdict(list)
+    targets_by_test_id: dict[str, list[tuple[bool, list[str]]]] = defaultdict(list)
     for case in test_cases:
-        targets_by_test_id[case.test_id].append(case.targets)
+        group = test_plan.test_case_groups[case.group]
+        strict = test_plan.resolve_fail_on_new(group, case.test_id)
+        targets_by_test_id[case.test_id].append((strict, case.targets))
     issues: list[ValidationIssue] = []
     for test_ids in find_redundant_test_cases(
         test_plan=test_plan,

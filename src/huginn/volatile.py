@@ -200,6 +200,7 @@ class VolatileLearningTestCase(
         so we scan for abstract methods explicitly here.
         """
         super().__init_subclass__(**kwargs)
+        cls.supports_fail_on_new = False
         declares_abstract = any(
             getattr(value, "__isabstractmethod__", False)
             for value in cls.__dict__.values()

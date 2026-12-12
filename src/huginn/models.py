@@ -84,6 +84,7 @@ class TestCaseDefinition:
     category: str | None = None
     is_automated: bool = True
     metadata: dict[str, object] | None = None
+    fail_on_new: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -94,9 +95,10 @@ class InclusionPath:
     target, from the group the parent names in its ``groups`` down to the
     group that lists the test in ``tests``. ``tags`` holds the union of the
     included groups' ``tags``. Target resolution and tag filtering read only
-    these two fields.
+    these two fields. ``fail_on_new`` holds the innermost explicit override
+    below the parent group, if any.
 
-    Paths with the same ``targets`` and the same set of ``tags`` select the
+    Paths with equal ``fail_on_new``, targets and tag sets select the
     same devices and tags, so flattening merges them into one. ``groups`` then
     holds every group ID on any of the merged paths, so that
     ``--test-case-group`` selects the merged path when any of them includes a
@@ -107,6 +109,7 @@ class InclusionPath:
     groups: tuple[str, ...] = ()
     targets: tuple[tuple[str, TargetDefinition], ...] = ()
     tags: tuple[str, ...] = ()
+    fail_on_new: bool | None = None
 
 
 DIRECT_INCLUSION = InclusionPath()
@@ -140,6 +143,7 @@ class TestCaseGroup:
     # Tests included through nested ``groups``, mapped to every path that
     # includes them. Tests the group lists only in ``tests`` are absent.
     inclusion_paths: dict[str, tuple[InclusionPath, ...]] = field(default_factory=dict)
+    fail_on_new: bool | None = None
 
     def __post_init__(self) -> None:
         """Normalize identifier/name fallbacks for in-memory construction."""
@@ -218,6 +222,20 @@ class TestPlan:
     name: str | None = None
     description: str | None = None
     data_model: dict[str, object] | None = None
+    fail_on_new: bool | None = None
+
+    def resolve_fail_on_new(self, group: TestCaseGroup, test_id: str) -> bool:
+        """Prefer the case, then the nearest group on each path, then the plan."""
+        override = self.test_cases[test_id].fail_on_new
+        if override is not None:
+            return override
+        default = group.fail_on_new
+        if default is None:
+            default = bool(self.fail_on_new)
+        return any(
+            path.fail_on_new if path.fail_on_new is not None else default
+            for path in group.paths_for(test_id)
+        )
 
 
 @dataclass
