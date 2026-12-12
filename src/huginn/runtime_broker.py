@@ -1,6 +1,7 @@
 """Runtime broker abstraction for protocol-aware target operations."""
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from huginn.brokers import (
     ConnectionConfig,
     ConnectionHandle,
 )
+from huginn.brokers._connection_loss import is_connection_loss, needs_liveness_check
 from huginn.brokers.http import HTTPBroker
 from huginn.brokers.netconf import NETCONFBroker
 from huginn.brokers.protocol import CommandResult
@@ -22,7 +24,9 @@ from huginn.plugin_registry import PluginRegistry
 _CacheOperation = Literal["execute", "get"]
 _CacheKwargs = tuple[tuple[str, str], ...]
 _CacheKey = tuple[_CacheOperation, str, str, str, _CacheKwargs]
-_Operation = Callable[[], Awaitable[CommandResult]]
+_Operation = Callable[[ConnectionHandle], Awaitable[CommandResult]]
+
+logger = logging.getLogger(__name__)
 
 
 _UNEXPECTED_KWARG = re.compile(r"unexpected keyword argument '([^']+)'")
@@ -30,6 +34,18 @@ _UNEXPECTED_KWARG = re.compile(r"unexpected keyword argument '([^']+)'")
 
 class RuntimeBrokerError(RuntimeError):
     """Raised when runtime broker operations cannot be completed."""
+
+
+class RuntimeConnectionError(RuntimeBrokerError):
+    """A session was lost or could not be re-established."""
+
+
+def _is_show_command(command: str) -> bool:
+    """Only replay a single show command, never a sequence of commands."""
+    words = command.split(maxsplit=1)
+    if not words or words[0].lower() != "show":
+        return False
+    return not any(separator in command for separator in ("\n", "\r", ";", "&&", "||"))
 
 
 def _rejected_keyword(error: TypeError) -> str | None:
@@ -165,6 +181,7 @@ class RuntimeBroker:
             overrides=overrides,
         )
         self._handles: dict[tuple[str, str], ConnectionHandle] = {}
+        self._dead_sessions: set[tuple[str, str]] = set()
         self._inflight_connections: dict[
             tuple[str, str],
             asyncio.Task[ConnectionHandle],
@@ -274,18 +291,25 @@ class RuntimeBroker:
             ) from error
 
     async def disconnect_targets(self) -> None:
-        """Close any established target connections."""
+        """Wait for every session to close, logging failures per device."""
         handles = list(self._handles.items())
         self._handles.clear()
+        self._dead_sessions.clear()
+        await asyncio.gather(
+            *(self._disconnect(key, handle) for key, handle in handles)
+        )
+
+    async def _disconnect(self, key: tuple[str, str], handle: ConnectionHandle) -> None:
+        device, broker_key = key
         try:
-            tasks = [
-                asyncio.create_task(self._brokers[broker_key].disconnect(handle))
-                for (_, broker_key), handle in handles
-            ]
-            if tasks:
-                await asyncio.gather(*tasks)
-        except Exception as error:  # noqa: BLE001
-            raise RuntimeBrokerError(str(error)) from error
+            await self._brokers[broker_key].disconnect(handle)
+        except Exception as error:
+            logger.warning(
+                "Failed to close %s session for %s: %s",
+                broker_key,
+                device,
+                _describe_error(error),
+            )
 
     async def execute(
         self,
@@ -298,7 +322,6 @@ class RuntimeBroker:
     ) -> CommandResult:
         """Execute a command for a target device."""
         broker_key = self._resolve_broker_key(target=target, broker=broker)
-        handle = self._require_handle(target=target, broker_key=broker_key)
         cache_key = _build_cache_key(
             operation="execute",
             target=target,
@@ -311,7 +334,8 @@ class RuntimeBroker:
             use_cache=use_cache,
             bust_cache=bust_cache,
             lock_key=(target.name, broker_key),
-            operation=lambda: self._brokers[broker_key].execute(handle, command),
+            operation=lambda handle: self._brokers[broker_key].execute(handle, command),
+            retry_on_loss=_is_show_command(command),
         )
 
     async def send_interactive(
@@ -336,7 +360,6 @@ class RuntimeBroker:
             The command result.
         """
         broker_key = self._resolve_broker_key(target=target, broker=broker)
-        handle = self._require_handle(target=target, broker_key=broker_key)
         broker_instance = self._brokers[broker_key]
         if not hasattr(broker_instance, "send_interactive"):
             raise RuntimeBrokerError(
@@ -345,11 +368,10 @@ class RuntimeBroker:
         send_interactive = cast(
             Callable[..., Awaitable[CommandResult]], broker_instance.send_interactive
         )
-        lock = self._operation_locks.setdefault(
-            (target.name, broker_key), asyncio.Lock()
+        return await self._run_locked_operation(
+            operation=lambda handle: send_interactive(handle, interact_events),
+            lock_key=(target.name, broker_key),
         )
-        async with lock:
-            return await send_interactive(handle, interact_events)
 
     async def get(
         self,
@@ -363,7 +385,6 @@ class RuntimeBroker:
     ) -> CommandResult:
         """Run a GET-style operation for a target device."""
         broker_key = self._resolve_broker_key(target=target, broker=broker)
-        handle = self._require_handle(target=target, broker_key=broker_key)
         cache_key = _build_cache_key(
             operation="get",
             target=target,
@@ -376,7 +397,10 @@ class RuntimeBroker:
             use_cache=use_cache,
             bust_cache=bust_cache,
             lock_key=(target.name, broker_key),
-            operation=lambda: self._brokers[broker_key].get(handle, path, **kwargs),
+            operation=lambda handle: self._brokers[broker_key].get(
+                handle, path, **kwargs
+            ),
+            retry_on_loss=True,
         )
 
     async def edit(
@@ -389,9 +413,10 @@ class RuntimeBroker:
     ) -> CommandResult:
         """Run an edit-style operation for a target device."""
         broker_key = self._resolve_broker_key(target=target, broker=broker)
-        handle = self._require_handle(target=target, broker_key=broker_key)
         return await self._run_operation(
-            operation=lambda: self._brokers[broker_key].edit(handle, config, **kwargs),
+            operation=lambda handle: self._brokers[broker_key].edit(
+                handle, config, **kwargs
+            ),
             lock_key=(target.name, broker_key),
         )
 
@@ -498,13 +523,20 @@ class RuntimeBroker:
         bust_cache: bool,
         lock_key: tuple[str, str],
         operation: _Operation,
+        retry_on_loss: bool,
     ) -> CommandResult:
         """Execute an operation with cache and single-flight semantics."""
+
+        async def run() -> CommandResult:
+            return await self._run_operation(
+                operation, lock_key=lock_key, retry_on_loss=retry_on_loss
+            )
+
         if bust_cache:
             self._command_cache.pop(cache_key, None)
 
         if not use_cache:
-            return await self._run_operation(operation, lock_key=lock_key)
+            return await run()
 
         cached = self._command_cache.get(cache_key)
         if cached is not None:
@@ -512,9 +544,7 @@ class RuntimeBroker:
 
         task = self._inflight_commands.get(cache_key)
         if task is None:
-            task = asyncio.create_task(
-                self._run_operation(operation, lock_key=lock_key)
-            )
+            task = asyncio.create_task(run())
             self._inflight_commands[cache_key] = task
 
         try:
@@ -531,33 +561,69 @@ class RuntimeBroker:
         self,
         operation: _Operation,
         *,
-        lock_key: tuple[str, str] | None = None,
+        lock_key: tuple[str, str],
+        retry_on_loss: bool = False,
     ) -> CommandResult:
-        """Run one broker operation and normalize raised errors."""
-        if lock_key is not None:
+        """Normalize errors for execute, get and edit as before."""
+        try:
             return await self._run_locked_operation(
-                lock_key=lock_key, operation=operation
+                operation, lock_key=lock_key, retry_on_loss=retry_on_loss
             )
-
-        return await self._run_unlocked_operation(operation)
+        except RuntimeBrokerError:
+            raise
+        except Exception as error:
+            raise RuntimeBrokerError(str(error)) from error
 
     async def _run_locked_operation(
         self,
+        operation: _Operation,
         *,
         lock_key: tuple[str, str],
-        operation: _Operation,
+        retry_on_loss: bool = False,
     ) -> CommandResult:
-        """Run one broker operation under per-device+broker lock."""
+        """Resolve the current handle and recover under the same session lock."""
         lock = self._operation_locks.setdefault(lock_key, asyncio.Lock())
         async with lock:
-            return await self._run_unlocked_operation(operation)
+            handle = self._handles.get(lock_key)
+            if handle is None:
+                raise RuntimeBrokerError(f"Device '{lock_key[0]}' is not connected")
+            broker = self._brokers[lock_key[1]]
+            if lock_key in self._dead_sessions or not await _is_alive(broker, handle):
+                handle = await self._reconnect(lock_key, handle)
 
-    async def _run_unlocked_operation(self, operation: _Operation) -> CommandResult:
-        """Run one broker operation and normalize raised errors."""
+            while True:
+                try:
+                    return await operation(handle)
+                except Exception as error:
+                    if needs_liveness_check(error, handle):
+                        if await _is_alive(broker, handle):
+                            raise
+                    elif not is_connection_loss(error):
+                        raise
+
+                    if not retry_on_loss:
+                        self._dead_sessions.add(lock_key)
+                        raise RuntimeConnectionError(_describe_error(error)) from error
+                    retry_on_loss = False
+                    handle = await self._reconnect(lock_key, handle)
+
+    async def _reconnect(
+        self, key: tuple[str, str], handle: ConnectionHandle
+    ) -> ConnectionHandle:
+        """Replace a lost session or leave it marked dead for the next poll."""
+        device, broker_key = key
+        self._dead_sessions.add(key)
         try:
-            return await operation()
-        except Exception as error:  # noqa: BLE001
-            raise RuntimeBrokerError(str(error)) from error
+            replacement = await self._brokers[broker_key].reconnect(handle)
+        except Exception as error:
+            raise RuntimeConnectionError(
+                f"Failed to reconnect {broker_key} session for device '{device}': "
+                f"{_describe_error(error)}"
+            ) from error
+        self._handles[key] = replacement
+        self._dead_sessions.discard(key)
+        logger.info("Reconnected %s session for device '%s'", broker_key, device)
+        return replacement
 
     def _resolve_broker_key(
         self,
@@ -591,19 +657,25 @@ class RuntimeBroker:
             "specify broker explicitly"
         )
 
-    def _require_handle(
-        self,
-        *,
-        target: Device,
-        broker_key: str,
-    ) -> ConnectionHandle:
-        """Get a connected handle for a target+broker pair."""
-        handle = self._handles.get((target.name, broker_key))
-        if handle is None:
-            raise RuntimeBrokerError(
-                f"Device '{target.name}' is not connected via '{broker_key}'"
-            )
-        return handle
+
+async def _is_alive(
+    broker: ConnectionBrokerProtocolV1, handle: ConnectionHandle
+) -> bool:
+    """Treat a lost connection during the probe like a negative response."""
+    try:
+        return await broker.is_alive(handle)
+    except Exception as error:
+        if is_connection_loss(error):
+            return False
+        raise RuntimeBrokerError(_describe_error(error)) from error
+
+
+async def disconnect_runtime_broker(broker: RuntimeBroker) -> None:
+    """Keep teardown errors from custom runtime brokers out of run results."""
+    try:
+        await broker.disconnect_targets()
+    except Exception as error:
+        logger.warning("Broker teardown failed: %s", _describe_error(error))
 
 
 def _build_brokers(

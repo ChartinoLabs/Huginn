@@ -317,6 +317,12 @@ async def collect_netconf(context: Context) -> None:
 
 `RuntimeBroker` has no connection-status methods. Connections are opened before the run starts, and a failure there stops the run with a broker error. At runtime, calling an operation on a device that has no connection raises `RuntimeBrokerError` (`huginn.runtime_broker.RuntimeBrokerError`), for example `Device 'leaf-01' is not connected`. Errors raised by the underlying broker during `execute()`, `get()` and `edit()` are re-raised as `RuntimeBrokerError`.
 
+Before sending an operation to a device, Huginn checks the session and reconnects if it is down or a previous operation lost the connection. A cache hit requires no device access.
+
+If the connection drops during a `get()` or a single `show` command sent through `execute()`, Huginn reconnects and retries the read once. Huginn never replays `edit()`, `send_interactive()` or other commands because the device may already have acted on them. A rejected command or a timeout on a live session does not trigger a retry.
+
+If the connection remains unavailable or the interrupted operation cannot be retried, Huginn raises `huginn.runtime_broker.RuntimeConnectionError`, a subclass of `RuntimeBrokerError`. The next operation that needs the device tries to reconnect again. [Gate jobs](../authoring/gate.md) can catch this error and poll with `use_cache=False` until their deadline.
+
 ## Learning and testing modes
 
 Huginn runs jobs in two modes. In learning mode, a job captures current state and saves it as learned parameters. In testing mode, it loads those parameters and compares them against current state.

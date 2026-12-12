@@ -30,6 +30,7 @@ from huginn.output import Output
 from huginn.runtime_broker import (
     RuntimeBroker,
     RuntimeBrokerError,
+    disconnect_runtime_broker,
     normalize_broker_key,
 )
 from huginn.utils.commands import is_command_unsupported
@@ -224,7 +225,7 @@ async def execute_commands(
 
         return results
     finally:
-        await runtime_broker.disconnect_targets()
+        await disconnect_runtime_broker(runtime_broker)
 
 
 def _validate_specs(

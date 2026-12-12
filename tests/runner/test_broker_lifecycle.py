@@ -1,16 +1,19 @@
 """Tests for runtime broker planning, connection and teardown during a run."""
 
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from typer.testing import CliRunner
 
 from huginn.cli import app
 from huginn.enums import BrokerType
+from huginn.runtime_broker import RuntimeBrokerError
 
 from .conftest import (
     _FakeRuntimeBroker,
     first_test_case,
+    invoke_cli,
     load_report,
     stage_runner_fixture,
 )
@@ -72,3 +75,45 @@ def test_runner_disconnects_once_per_run(
     assert result.exit_code == 0
     assert _FakeRuntimeBroker.connect_invocations == 1
     assert _FakeRuntimeBroker.disconnect_invocations == 1
+
+
+@pytest.mark.parametrize(("status", "exit_code"), [("passed", 0), ("failed", 1)])
+def test_close_failure_preserves_run_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, exit_code: int
+) -> None:
+    """A teardown failure leaves the exit code, results and both reports intact."""
+    stage_runner_fixture(tmp_path, status)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        _FakeRuntimeBroker,
+        "disconnect_targets",
+        AsyncMock(side_effect=RuntimeBrokerError("spine-01 channel closed")),
+    )
+
+    result = invoke_cli(tmp_path, "run", "--mode", "testing")
+
+    assert result.exit_code == exit_code
+    assert load_report(tmp_path)["summary"]["status"] == status
+    assert (tmp_path / "reports/latest/index.html").is_file()
+    assert list((tmp_path / "results").glob("*/junit.xml"))
+    assert "spine-01 channel closed" in (tmp_path / "huginn.log").read_text()
+
+
+def test_close_failure_preserves_run_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exception during execution still propagates when teardown also fails."""
+    stage_runner_fixture(tmp_path, "passed")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "huginn.runner._execute_scenarios",
+        AsyncMock(side_effect=ValueError("run error")),
+    )
+    monkeypatch.setattr(
+        _FakeRuntimeBroker,
+        "disconnect_targets",
+        AsyncMock(side_effect=RuntimeBrokerError("spine-01 channel closed")),
+    )
+
+    with pytest.raises(ValueError, match="run error"):
+        invoke_cli(tmp_path, "run", "--mode", "testing")

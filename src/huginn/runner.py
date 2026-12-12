@@ -59,6 +59,7 @@ from huginn.runtime_broker import (
     ConnectTargetsError,
     RuntimeBroker,
     RuntimeBrokerError,
+    disconnect_runtime_broker,
     format_connect_failures,
     normalize_broker_key,
 )
@@ -396,15 +397,7 @@ async def _execute_with_broker(
         )
     finally:
         log_debug(output, "Run teardown starting")
-        disconnect_error, disconnect_traceback = await _disconnect_runtime_broker(
-            runtime_broker
-        )
-        if disconnect_error is not None:
-            raise RunExecutionError(
-                disconnect_error,
-                code=ErrorCode.BROKER_ERROR,
-                traceback_text=disconnect_traceback,
-            )
+        await disconnect_runtime_broker(runtime_broker)
     return executed_scenarios
 
 
@@ -2409,20 +2402,6 @@ async def _run_cleanup(
             f"{test_error_traceback}\n\nDuring cleanup:\n{cleanup_traceback}"
         )
     return test_error, test_error_traceback
-
-
-async def _disconnect_runtime_broker(
-    broker: RuntimeBroker,
-) -> tuple[str | None, str | None]:
-    """Disconnect all runtime broker connections at run teardown."""
-    try:
-        await broker.disconnect_targets()
-    except RuntimeBrokerError as disconnect_error:
-        return (
-            f"Broker teardown failed: {disconnect_error}",
-            traceback.format_exc(),
-        )
-    return None, None
 
 
 def _create_broker(

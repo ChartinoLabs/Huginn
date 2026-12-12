@@ -1,8 +1,12 @@
 """Tests for SSHBroker's Netmiko backend (ssh_transport: netmiko)."""
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
+from netmiko.base_connection import BaseConnection
+from netmiko.channel import SSHChannel
+from paramiko import Channel
 
 from huginn.brokers import (
     AuthenticationError,
@@ -359,6 +363,25 @@ class TestNetmikoDisconnect:
             assert "router1" not in broker._connections
 
     @pytest.mark.asyncio
+    async def test_disconnect_warns_on_failure(
+        self,
+        broker: SSHBroker,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A broken Netmiko close logs a warning naming the device."""
+        monkeypatch.setattr(logging.getLogger("huginn"), "propagate", True)
+        with patch("huginn.brokers.ssh.ConnectHandler") as connect:
+            connect.return_value.disconnect.side_effect = OSError("closed")
+            handle = await broker.connect(_netmiko_config())
+            await broker.disconnect(handle)
+
+        assert any(
+            record.levelno == logging.WARNING and handle.device_name in record.message
+            for record in caplog.records
+        )
+
+    @pytest.mark.asyncio
     async def test_disconnect_invalid_handle(
         self, broker: SSHBroker, connection_handle: ConnectionHandle
     ) -> None:
@@ -371,40 +394,37 @@ class TestNetmikoIsAlive:
     """is_alive via Netmiko."""
 
     @pytest.mark.asyncio
-    async def test_is_alive_true(
-        self,
-        broker: SSHBroker,
-        connection_config: ConnectionConfig,
-        connection_handle: ConnectionHandle,
-    ) -> None:
-        """is_alive returns True for live Netmiko connection."""
-        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
-            mock_conn = MagicMock()
-            mock_conn.is_alive.return_value = True
-            mock_connect.return_value = mock_conn
-
-            await broker.connect(connection_config)
-            result = await broker.is_alive(connection_handle)
-
-            assert result is True
+    async def test_probe_writes_nothing(self, broker: SSHBroker) -> None:
+        """A NUL written by Netmiko's is_alive can become the IOS-XE prompt."""
+        channel = MagicMock(spec=Channel, closed=False)
+        channel.transport = MagicMock()
+        channel.transport.is_active.return_value = True
+        driver = BaseConnection(host="192.0.2.10", auto_connect=False)
+        driver.remote_conn = channel
+        driver.channel = SSHChannel(conn=channel, encoding=driver.encoding)
+        with patch("huginn.brokers.ssh.ConnectHandler", return_value=driver):
+            handle = await broker.connect(_netmiko_config())
+            assert await broker.is_alive(handle) is True
+            channel.sendall.assert_not_called()
+            channel.send.assert_not_called()
+            await broker.disconnect(handle)
 
     @pytest.mark.asyncio
-    async def test_is_alive_false(
-        self,
-        broker: SSHBroker,
-        connection_config: ConnectionConfig,
-        connection_handle: ConnectionHandle,
-    ) -> None:
-        """is_alive returns False for dead connection."""
-        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
-            mock_conn = MagicMock()
-            mock_conn.is_alive.return_value = False
-            mock_connect.return_value = mock_conn
-
-            await broker.connect(connection_config)
-            result = await broker.is_alive(connection_handle)
-
-            assert result is False
+    @pytest.mark.parametrize("state", ["missing", "closed", "no_transport", "inactive"])
+    async def test_is_alive_false(self, broker: SSHBroker, state: str) -> None:
+        """A live session requires an open channel and an active transport."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as connect:
+            driver = connect.return_value
+            channel = driver.remote_conn
+            channel.closed = state == "closed"
+            channel.transport.is_active.return_value = state != "inactive"
+            if state == "missing":
+                driver.remote_conn = None
+            elif state == "no_transport":
+                channel.transport = None
+            handle = await broker.connect(_netmiko_config())
+            assert await broker.is_alive(handle) is False
+            driver.is_alive.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_is_alive_no_connection(
