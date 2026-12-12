@@ -914,7 +914,10 @@ def test_to_dict_reports_missing_taxonomy_as_null(tmp_path: Path) -> None:
 def test_cli_text_report_names_the_taxonomy(tmp_path: Path) -> None:
     """The text report says which taxonomy the import matched with."""
     plan_path, scope_path = _write_cli_inputs(tmp_path)
-    result = CliRunner().invoke(app, _cli_args(plan_path, scope_path, "--dry-run"))
+    # Keep the absolute catalog path on one line even in a deep checkout.
+    result = CliRunner().invoke(
+        app, _cli_args(plan_path, scope_path, "--dry-run"), env={"COLUMNS": "200"}
+    )
     assert result.exit_code == 0, result.output
     assert "taxonomy.yaml" in result.output
 

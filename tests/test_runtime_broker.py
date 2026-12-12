@@ -1,11 +1,27 @@
 """Unit tests for runtime broker protocol selection and dispatch."""
 
 import asyncio
+import errno
+import logging
+import runpy
+import sys
 from dataclasses import dataclass
 from typing import cast
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiohttp import ClientConnectionError, ServerDisconnectedError, ServerTimeoutError
+from netmiko.exceptions import ReadTimeout, WriteException
+from scrapli.exceptions import ScrapliConnectionError
 
+from huginn.brokers import (
+    CommandError,
+    NotConnectedError,
+    OperationError,
+    SSHBroker,
+    TimeoutError as BrokerTimeoutError,
+    _connection_loss,
+)
 from huginn.brokers.exceptions import ConnectionError as BrokerConnectionError
 from huginn.brokers.protocol import (
     CommandResult,
@@ -20,6 +36,7 @@ from huginn.runtime_broker import (
     ConnectTargetsError,
     RuntimeBroker,
     RuntimeBrokerError,
+    RuntimeConnectionError,
 )
 
 
@@ -40,6 +57,9 @@ class _FakeBroker:
             connection_type=self.broker_name,
             state=ConnectionState.CONNECTED,
         )
+
+    async def is_alive(self, handle: ConnectionHandle) -> bool:
+        return True
 
     async def disconnect(self, handle: ConnectionHandle) -> None:
         self.disconnect_calls += 1
@@ -554,3 +574,390 @@ async def test_connect_failures_are_all_reported() -> None:
     )
     result = await runtime.execute(reachable, "show version")
     assert result.output == "ssh:execute:show version"
+
+
+@pytest.mark.asyncio
+async def test_disconnect_waits_for_every_device_and_warns(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken close cannot interrupt another device's slower close."""
+    monkeypatch.setattr(logging.getLogger("huginn"), "propagate", True)
+    closed = []
+
+    class ClosingBroker(_FakeBroker):
+        async def disconnect(self, handle: ConnectionHandle) -> None:
+            if handle.device_name == "broken":
+                raise BrokenPipeError("channel closed")
+            await asyncio.sleep(0.01)
+            closed.append(handle.device_name)
+
+    runtime = RuntimeBroker(ssh_broker=_fake_broker_instance(ClosingBroker("ssh")))
+    await runtime.connect_targets(
+        [_named_device("broken", "10.0.0.1"), _named_device("slow", "10.0.0.2")],
+        {"ssh"},
+    )
+
+    await runtime.disconnect_targets()
+
+    assert closed == ["slow"]
+    assert any(
+        record.levelno == logging.WARNING and "broken" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+async def _connected_session(
+    protocol: str = "ssh",
+) -> tuple[RuntimeBroker, Device, MagicMock]:
+    """Return a broker that gives each connection a distinct handle."""
+    device = _device(protocol=protocol)
+    broker = MagicMock(spec=SSHBroker)
+    broker.connect.return_value = ConnectionHandle(
+        "original", device.name, protocol, ConnectionState.CONNECTED
+    )
+    broker.is_alive.return_value = True
+    broker.reconnect.return_value = ConnectionHandle(
+        "replacement", device.name, protocol, ConnectionState.CONNECTED
+    )
+    runtime = RuntimeBroker(
+        required_brokers={protocol}, broker_overrides={protocol: broker}
+    )
+    await runtime.connect_targets([device], {protocol})
+    return runtime, device, broker
+
+
+@pytest.mark.asyncio
+async def test_concurrent_commands_reconnect_once_and_replace_handle(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Queued operations and teardown all use the re-established session."""
+    monkeypatch.setattr(logging.getLogger("huginn"), "propagate", True)
+    caplog.set_level(logging.INFO, logger="huginn")
+    runtime, device, broker = await _connected_session()
+    original = broker.connect.return_value
+    replacement = broker.reconnect.return_value
+    broker.is_alive.side_effect = lambda handle: handle is not original
+
+    async def reconnect(handle: ConnectionHandle) -> ConnectionHandle:
+        await asyncio.sleep(0)
+        return replacement
+
+    broker.reconnect.side_effect = reconnect
+    await asyncio.gather(
+        runtime.execute(device, "show version"),
+        runtime.execute(device, "show clock"),
+    )
+    await runtime.disconnect_targets()
+
+    broker.reconnect.assert_awaited_once_with(original)
+    assert broker.execute.await_count == 2
+    assert all(call.args[0] is replacement for call in broker.execute.await_args_list)
+    broker.disconnect.assert_awaited_once_with(replacement)
+    assert any(
+        record.levelno == logging.INFO and device.name in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def _ssh_runtime(transport: str) -> tuple[RuntimeBroker, Device]:
+    """Use the real SSH broker and select a backend independent of platform."""
+    device = _device(protocol="ssh")
+    device.connections["ssh"].options["ssh_transport"] = transport
+    return RuntimeBroker(ssh_broker=SSHBroker()), device
+
+
+@pytest.mark.asyncio
+async def test_show_retries_scrapli_loss_once() -> None:
+    """The real SSH broker wraps transport EOF in a command error."""
+    runtime, device = _ssh_runtime("scrapli")
+    first, second = MagicMock(), MagicMock()
+    for driver in (first, second):
+        driver.open = AsyncMock()
+        driver.close = AsyncMock()
+        driver.isalive.return_value = True
+    first.send_command = AsyncMock(side_effect=ScrapliConnectionError("lost"))
+    second.send_command = AsyncMock(return_value=MagicMock(result="ok"))
+    command = "  SHOW version"
+    with patch("huginn.brokers.ssh.AsyncScrapli", side_effect=[first, second]):
+        await runtime.connect_targets([device], {"ssh"})
+        result = await runtime.execute(device, command)
+        assert await runtime.execute(device, command) is result
+        await runtime.disconnect_targets()
+
+    assert result.output == "ok"
+    first.send_command.assert_awaited_once_with(command)
+    second.send_command.assert_awaited_once_with(command)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("protocol", "cause"),
+    [
+        ("netconf", ScrapliConnectionError("lost")),
+        ("http", ServerDisconnectedError()),
+        ("http", ClientConnectionError("closed")),
+    ],
+)
+async def test_get_retries_transport_loss(protocol: str, cause: Exception) -> None:
+    """A wrapped connection loss retries the same uncached get with its options."""
+    runtime, device, broker = await _connected_session(protocol)
+    error = OperationError("read failed")
+    error.__cause__ = cause
+    broker.get.side_effect = [error, CommandResult("ok")]
+
+    result = await runtime.for_protocol(protocol).get(
+        device, "/state", use_cache=False, option=1
+    )
+
+    assert result.output == "ok"
+    assert broker.get.await_count == 2
+    broker.get.assert_awaited_with(broker.reconnect.return_value, "/state", option=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "payload"),
+    [
+        ("edit", "shutdown"),
+        ("send_interactive", [("reload", "confirm")]),
+        ("execute", "clear counters"),
+        ("execute", "reload"),
+        ("execute", "showcase"),
+        ("execute", "show version\nreload"),
+        ("execute", "show version ; reload"),
+    ],
+)
+async def test_unsafe_operation_waits_for_next_call_to_reconnect(
+    method: str, payload: object
+) -> None:
+    """A lost write is never replayed, even when the old handle looks live."""
+    runtime, device, broker = await _connected_session()
+    operation = getattr(runtime, method)
+    backend = getattr(broker, method)
+    backend.side_effect = [BrokenPipeError("lost"), CommandResult("ok")]
+
+    with pytest.raises(RuntimeBrokerError, match="lost"):
+        await operation(device, payload)
+    backend.assert_awaited_once()
+    broker.reconnect.assert_not_awaited()
+
+    await operation(device, payload)
+    broker.reconnect.assert_awaited_once()
+    backend.assert_awaited_with(broker.reconnect.return_value, payload)
+
+
+@pytest.mark.asyncio
+async def test_second_loss_stops_retry_and_marks_replacement_dead() -> None:
+    """A second loss propagates and the following poll gets a new connection."""
+    runtime, device, broker = await _connected_session()
+    broker.execute.side_effect = [
+        NotConnectedError("lost"),
+        BrokerConnectionError("lost again"),
+        CommandResult("ok"),
+    ]
+
+    with pytest.raises(RuntimeBrokerError, match="lost again"):
+        await runtime.execute(device, "show version")
+    assert broker.execute.await_count == 2
+    broker.reconnect.assert_awaited_once()
+
+    result = await runtime.execute(device, "show version")
+    assert result.output == "ok"
+    assert broker.reconnect.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_gate_poll_recovers_after_reconnect_failure() -> None:
+    """An uncached gate can keep polling while a device comes back online."""
+    runtime, device, broker = await _connected_session()
+    broker.is_alive.side_effect = [False, True]
+    broker.reconnect.side_effect = [
+        BrokerConnectionError("still booting"),
+        broker.reconnect.return_value,
+    ]
+    command = "show ip bgp summary"
+
+    with pytest.raises(RuntimeBrokerError, match="spine-01.*still booting"):
+        await runtime.execute(device, command, use_cache=False)
+    broker.execute.assert_not_awaited()
+
+    await runtime.execute(device, command, use_cache=False)
+    assert broker.reconnect.await_count == 2
+    broker.execute.assert_awaited_once_with(broker.reconnect.return_value, command)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        CommandError("encountered EOF reading from transport"),
+        BrokerTimeoutError("slow"),
+        ServerTimeoutError("slow"),
+    ],
+)
+async def test_live_command_error_does_not_reconnect(error: Exception) -> None:
+    """Timeouts and command failures on a live channel retain their behavior."""
+    runtime, device, broker = await _connected_session()
+    broker.execute.side_effect = [error, CommandResult("ok")]
+
+    with pytest.raises(RuntimeBrokerError, match=str(error)):
+        await runtime.execute(device, "show version")
+    broker.execute.assert_awaited_once()
+    await runtime.execute(device, "show version")
+    broker.reconnect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_timeout_that_closes_the_transport_allows_show_retry() -> None:
+    """A timeout can leave a Scrapli transport disconnected."""
+    runtime, device, broker = await _connected_session()
+    broker.is_alive.side_effect = [True, False]
+    broker.execute.side_effect = [BrokerTimeoutError("timeout"), CommandResult("ok")]
+
+    result = await runtime.execute(device, "show version")
+
+    assert result.output == "ok"
+    broker.reconnect.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_live_interactive_error_keeps_its_type() -> None:
+    """Interactive callers can still catch the original command error."""
+    runtime, device, broker = await _connected_session()
+    broker.send_interactive.side_effect = CommandError("rejected")
+
+    with pytest.raises(CommandError, match="rejected"):
+        await runtime.send_interactive(device, [("reload", "confirm")])
+    broker.reconnect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_loss_during_liveness_check_reconnects_before_edit() -> None:
+    """A probe can itself report a lost transport."""
+    runtime, device, broker = await _connected_session()
+    broker.is_alive.side_effect = ConnectionResetError("reset")
+
+    await runtime.edit(device, "shutdown")
+
+    broker.edit.assert_awaited_once_with(broker.reconnect.return_value, "shutdown")
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["scrapli.exceptions", "asyncssh", "netmiko.exceptions", "paramiko.ssh_exception"],
+)
+def test_loss_detection_without_optional_backend(missing: str) -> None:
+    """Missing SSH libraries must not break other transport checks."""
+    with patch.dict(sys.modules, {missing: None}):
+        if missing == "paramiko.ssh_exception":
+            # Force Netmiko to import its Paramiko base classes again.
+            sys.modules.pop("netmiko.exceptions", None)
+        module = runpy.run_path(_connection_loss.__file__)
+    assert module["is_connection_loss"](ConnectionResetError())
+    assert not module["is_connection_loss"](OSError("Socket is closed"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [OSError("Socket is closed"), ReadTimeout("slow"), WriteException("closed")],
+)
+async def test_netmiko_retries_show_on_confirmed_loss(error: Exception) -> None:
+    """A failed write or read on a dead Netmiko channel permits one retry."""
+    runtime, device = _ssh_runtime("netmiko")
+    first, second = MagicMock(), MagicMock()
+    first.remote_conn.closed = False
+    first.remote_conn.transport.is_active.side_effect = [True, False]
+    first.send_command.side_effect = error
+    second.send_command.return_value = "ok"
+    with patch("huginn.brokers.ssh.ConnectHandler", side_effect=[first, second]):
+        await runtime.connect_targets([device], {"ssh"})
+        result = await runtime.execute(device, "show clock")
+        await runtime.disconnect_targets()
+
+    assert result.output == "ok"
+    first.send_command.assert_called_once_with("show clock")
+    second.send_command.assert_called_once_with("show clock")
+    first.disconnect.assert_called_once()
+    second.disconnect.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", [OSError("Socket is closed"), OSError("local I/O"), ReadTimeout("slow")]
+)
+async def test_live_netmiko_error_does_not_retry(error: Exception) -> None:
+    """A live channel keeps its original error and stays usable."""
+    runtime, device = _ssh_runtime("netmiko")
+    with patch("huginn.brokers.ssh.ConnectHandler") as connect:
+        driver = connect.return_value
+        driver.remote_conn.closed = False
+        driver.remote_conn.transport.is_active.return_value = True
+        driver.send_command.side_effect = [error, "ok"]
+        await runtime.connect_targets([device], {"ssh"})
+        with pytest.raises(RuntimeBrokerError) as exc:
+            await runtime.execute(device, "show clock")
+        assert not isinstance(exc.value, RuntimeConnectionError)
+        assert exc.value.__cause__ is not None
+        assert exc.value.__cause__.__cause__ is error
+        driver.send_command.assert_called_once_with("show clock")
+        assert (await runtime.execute(device, "show clock")).output == "ok"
+        connect.assert_called_once()
+        await runtime.disconnect_targets()
+
+
+@pytest.mark.asyncio
+async def test_netmiko_lost_edit_reconnects_only_on_next_operation() -> None:
+    """A write failure marks the session dead without replaying configuration."""
+    runtime, device = _ssh_runtime("netmiko")
+    first, second = MagicMock(), MagicMock()
+    first.remote_conn.closed = False
+    first.remote_conn.transport.is_active.side_effect = [True, False, True]
+    first.send_config_set.side_effect = OSError("Socket is closed")
+    second.send_command.return_value = "ok"
+    with patch(
+        "huginn.brokers.ssh.ConnectHandler", side_effect=[first, second]
+    ) as connect:
+        await runtime.connect_targets([device], {"ssh"})
+        with pytest.raises(RuntimeConnectionError):
+            await runtime.edit(device, "shutdown")
+        connect.assert_called_once()
+        assert (await runtime.get(device, "show clock")).output == "ok"
+        await runtime.disconnect_targets()
+
+    first.send_config_set.assert_called_once_with(["shutdown"])
+    second.send_config_set.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["ssh", "http"])
+async def test_plain_oserror_on_other_backends_is_not_loss(protocol: str) -> None:
+    """A plain OSError alone cannot authorize replay on another backend."""
+    runtime, device, broker = await _connected_session(protocol)
+    broker.is_alive.side_effect = [True, False]
+    broker.get.side_effect = OSError("Socket is closed")
+
+    with pytest.raises(RuntimeBrokerError) as exc:
+        await runtime.get(device, "/state")
+    assert not isinstance(exc.value, RuntimeConnectionError)
+    broker.get.assert_awaited_once()
+    broker.reconnect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_netmiko_unrelated_oserror_does_not_probe_or_retry() -> None:
+    """An OS error with a local errno is not Paramiko's closed write."""
+    runtime, device = _ssh_runtime("netmiko")
+    with patch("huginn.brokers.ssh.ConnectHandler") as connect:
+        driver = connect.return_value
+        driver.remote_conn.closed = False
+        driver.remote_conn.transport.is_active.side_effect = [True, False]
+        driver.send_command.side_effect = OSError(errno.EIO, "I/O error")
+        await runtime.connect_targets([device], {"ssh"})
+        with pytest.raises(RuntimeBrokerError) as exc:
+            await runtime.execute(device, "show clock")
+        assert not isinstance(exc.value, RuntimeConnectionError)
+        driver.remote_conn.transport.is_active.assert_called_once()
+        driver.send_command.assert_called_once()
+        connect.assert_called_once()
+        await runtime.disconnect_targets()

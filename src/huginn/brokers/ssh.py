@@ -12,6 +12,7 @@ jobs do not need to know which transport is in use.
 """
 
 import asyncio
+import logging
 import sys
 import time
 import uuid
@@ -395,16 +396,23 @@ class SSHBroker:
         if backend == "scrapli":
             try:
                 await driver.close()
-            except ScrapliConnectionNotOpened:
-                # Treat already-closed channels as successful teardown.
-                return
+            except (ScrapliConnectionNotOpened, BrokenPipeError) as error:
+                logging.getLogger(__name__).warning(
+                    "SSH channel for %s was already closed: %s",
+                    handle.device_name,
+                    error,
+                )
         else:
             # Netmiko — sync disconnect; wrap in to_thread for consistency
             # (disconnect is fast but may do I/O).
             try:
                 await asyncio.to_thread(driver.disconnect)
-            except Exception:
-                pass  # nosec B110 - intentional: best-effort cleanup
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "Failed to close Netmiko session for %s: %s",
+                    handle.device_name,
+                    error,
+                )
 
     async def is_alive(self, handle: ConnectionHandle) -> bool:
         """Check if a connection is still alive.
@@ -420,13 +428,13 @@ class SSHBroker:
 
         driver = self._connections[handle.device_name]
         if self._backends.get(handle.device_name) == "netmiko":
-            # Netmiko's is_alive is sync and non-blocking (checks transport).
-            try:
-                return driver.is_alive()
-            except Exception:
+            # Netmiko's is_alive writes a NUL that IOS-XE can echo as a prompt.
+            channel = driver.remote_conn
+            if channel is None or channel.closed:
                 return False
-        else:
-            return driver.isalive()
+            transport = channel.transport
+            return transport is not None and transport.is_active()
+        return driver.isalive()
 
     async def reconnect(self, handle: ConnectionHandle) -> ConnectionHandle:
         """Reconnect an existing connection.

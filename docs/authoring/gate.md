@@ -27,11 +27,18 @@ A complete reference example follows. The gate polls BGP summary on each device 
 
 import asyncio
 import time
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import muninn
 
-from huginn import CommandSupportResult, Context, LearningTestCase, ResultStatus
+from huginn import (
+    CommandSupportResult,
+    Context,
+    ExecutionMode,
+    LearningTestCase,
+    ResultStatus,
+)
+from huginn.runtime_broker import RuntimeConnectionError
 from huginn.utils.commands import is_command_unsupported
 
 mn = muninn.Muninn()
@@ -59,6 +66,7 @@ GATE_TIMEOUT = (
 
 class BgpPeeringGateDeviceParameters(TypedDict):
     neighbors: dict[str, str]
+    connection_error: NotRequired[str]
 
 
 class BgpPeeringGateParameters(TypedDict):
@@ -96,7 +104,13 @@ class GateBgpPeeringStatus(LearningTestCase[BgpPeeringGateParameters]):
         applicable = []
         not_applicable: dict[str, str] = {}
         for device in context.targets:
-            result = await context.broker.execute(device, self.command)
+            try:
+                result = await context.broker.execute(device, self.command)
+            except RuntimeConnectionError:
+                if context.mode == ExecutionMode.LEARNING:
+                    raise
+                applicable.append(device)
+                continue
             if is_command_unsupported(result.output):
                 not_applicable[device.name] = NOT_SUPPORTED_REASON.format(
                     command=self.command,
@@ -110,11 +124,18 @@ class GateBgpPeeringStatus(LearningTestCase[BgpPeeringGateParameters]):
     async def gather_state(self, context: Context) -> BgpPeeringGateParameters:
         devices: dict[str, BgpPeeringGateDeviceParameters] = {}
         for device in context.targets:
-            result = await context.broker.execute(
-                device,
-                self.command,
-                use_cache=False,
-            )
+            try:
+                result = await context.broker.execute(
+                    device, self.command, use_cache=False
+                )
+            except RuntimeConnectionError as error:
+                if context.mode == ExecutionMode.LEARNING:
+                    raise
+                devices[device.name] = {
+                    "neighbors": {},
+                    "connection_error": str(error),
+                }
+                continue
             parsed = mn.parse(
                 os=device.os,
                 command=self.command,
@@ -198,6 +219,10 @@ def _check_convergence(
             ]
             continue
 
+        if "connection_error" in current_device:
+            issues[device_name] = [current_device["connection_error"]]
+            continue
+
         device_issues: list[str] = []
         current_neighbors = current_device.get("neighbors", {})
         for neighbor, expected_state in expected_device["neighbors"].items():
@@ -225,6 +250,8 @@ def _check_convergence(
             issues[device_name] = device_issues
     return issues
 ```
+
+When a device reloads, the [broker](../reference/context-api.md#connection-errors) may need several polls to reconnect. In testing mode, keep the device in both `applicable` and the first observation’s `devices` mapping. Otherwise `LearningTestCase` drops it from later polls. Record the connection error as an unresolved issue so the gate can report it on timeout, even for a device with no expected peers. In learning mode, let the error propagate to avoid saving an incomplete baseline.
 
 ## What makes a gate different from validation
 

@@ -1,0 +1,1 @@
+Huginn reconnects lost device sessions and retries interrupted show commands and reads once. A session that fails to close no longer changes the run outcome or prevents results and reports from being written.

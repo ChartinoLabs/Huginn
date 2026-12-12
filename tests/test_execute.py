@@ -51,6 +51,9 @@ class _FakeBroker:
             state=ConnectionState.CONNECTED,
         )
 
+    async def is_alive(self, handle: ConnectionHandle) -> bool:
+        return True
+
     async def disconnect(self, handle: ConnectionHandle) -> None:
         self.disconnect_calls += 1
 
@@ -400,6 +403,23 @@ class TestExecuteCommands:
         await _run_with_broker(testbed, specs, ssh_broker=ssh)
 
         assert ssh.disconnect_calls >= 1
+
+    @pytest.mark.asyncio
+    async def test_close_failure_preserves_command_results(self) -> None:
+        """A broken session at teardown leaves SDK output intact."""
+
+        class BrokenCloseBroker(_FakeBroker):
+            async def disconnect(self, handle: ConnectionHandle) -> None:
+                raise BrokenPipeError("channel closed")
+
+        results = await _run_with_broker(
+            _make_testbed(_make_device()),
+            [ExecuteCommandSpec(device="spine-01", command="show version")],
+            ssh_broker=BrokenCloseBroker("ssh"),
+        )
+
+        assert results[0].raw_output == "output-of:show version"
+        assert results[0].error is None
 
     @pytest.mark.asyncio
     async def test_device_os_populated(self) -> None:

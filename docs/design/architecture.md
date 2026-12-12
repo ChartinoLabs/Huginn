@@ -95,9 +95,9 @@ Jobs never open connections. `RuntimeBroker` in `runtime_broker.py` is the objec
 
 - holds the protocol brokers the run needs, resolved by name through the `PluginRegistry`;
 - opens one connection per device and broker with `connect_targets`, choosing the device connection whose protocol matches the broker and the credential that connection names, and closes them all with `disconnect_targets`;
-- serializes operations per device and broker with an `asyncio.Lock`, so jobs running in parallel never interleave commands on one session;
+- serializes operations per device and broker with an `asyncio.Lock`, so jobs running in parallel never interleave commands on one session and queued operations use the replacement handle after a reconnect;
 - caches `execute()` and `get()` results by operation, device, broker, command or path, and keyword arguments, and runs concurrent identical calls as one in-flight request;
-- exposes `for_protocol` to pin a client to one broker, and wraps every broker error in `RuntimeBrokerError`.
+- exposes `for_protocol` to pin a client to one broker, and wraps errors from `execute()`, `get()` and `edit()` in `RuntimeBrokerError`.
 
 The operations return `CommandResult`, not strings. The job-facing API is in [Context API - Connection broker API](../reference/context-api.md#connection-broker-api).
 
@@ -206,7 +206,7 @@ The hook plugins are resolved once, after planning, and `run_start` is dispatche
 
 ### Prime connections
 
-`_prime_runtime_connections` connects only what the run will use. `_collect_prime_targets` resolves the targets of every planned test case in every phase it appears in, skipping test cases with a planning error or a planned skip, and groups the devices by the set of brokers their test cases require. Each set is then connected with one `connect_targets` call, which opens the device-broker pairs concurrently and opens each pair once. A pair that fails does not stop the others, and every set is attempted. There is no separate connectivity check and no automatic retry or reconnect: once every set has been attempted, any connection that failed stops the run with a broker error, described in [Error handling](#error-handling).
+`_prime_runtime_connections` connects only what the run will use. `_collect_prime_targets` resolves the targets of every planned test case in every phase it appears in, skipping test cases with a planning error or a planned skip, and groups the devices by the set of brokers their test cases require. Each set is then connected with one `connect_targets` call, which opens the device-broker pairs concurrently and opens each pair once. Huginn tries every set even if a connection fails. After priming, any initial connection failure stops the run with a broker error, described in [Error handling](#error-handling).
 
 ### Execute scenarios and phases
 
@@ -257,7 +257,9 @@ A blocked phase runs no job and dispatches no hook event, and all of its test ca
 
 ### Finish
 
-After the last scenario, the runner disconnects every connection, then:
+The runner waits for every session to close. If a close fails, Huginn logs a warning naming the device. The run status and exit code stay the same, and any error from the run still propagates.
+
+After teardown, the runner finishes the run in this order.
 
 1. `_build_summary` counts each status and rolls up the run status.
 2. `write_run_result` writes `result.json` for each test case and then `run.json`.
@@ -393,12 +395,12 @@ A hook that raises from `on_event` is reported as a `hook_error` warning, on the
 | Error                                                              | Raised as                                  | Exit code |
 | ------------------------------------------------------------------ | ------------------------------------------ | --------- |
 | Testbed, test plan, data model or `[tool.huginn]` cannot be loaded | `ConfigurationError`                       | 1         |
-| A broker fails to connect or to disconnect                         | `RunExecutionError`, `broker_error`        | 1         |
+| A broker fails to open an initial connection                       | `RunExecutionError`, `broker_error`        | 1         |
 | An inventory plugin fails                                          | `RunExecutionError`, `configuration_error` | 2         |
 | Phase dependencies in a scenario cannot be resolved                | `RunExecutionError`, `validation_error`    | 2         |
 | Results or reports cannot be written                               | `RunExecutionError`, `configuration_error` | 2         |
 
-When a broker fails to connect, the run stops before any test case runs. The error lists every device that failed to connect, not just the first, and names each one with its connection, host and port, for example:
+When a broker fails to connect during priming, the run stops before any test case runs. The error lists every device that failed to connect, not just the first, and names each one with its connection, host and port, for example:
 
 ```txt
 ERROR [broker_error]: 2 device connections failed:
