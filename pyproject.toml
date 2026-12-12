@@ -19,6 +19,9 @@ dependencies = [
     "scrapli[asyncssh]>=2025.1.30,<2026.10",
 ]
 
+[project.optional-dependencies]
+netmiko = ["netmiko>=4.8.0"]
+
 [project.scripts]
 huginn = "huginn:main"
 
@@ -53,6 +56,7 @@ version-file = "src/huginn/_version.py"
 [dependency-groups]
 dev = [
     "bandit==1.9.4",
+    "netmiko>=4.8.0",
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",

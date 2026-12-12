@@ -49,7 +49,8 @@ huginn v0.2.0
 
 Huginn pulls in a small set of runtime dependencies automatically:
 
-- **scrapli** - async SSH transport for device connections
+- **scrapli** - async SSH transport for device connections (preferred on Linux/macOS)
+- **netmiko** - SSH transport for Windows via `huginn-framework[netmiko]` (also available on Linux/macOS with `ssh_transport: netmiko`)
 - **scrapli-netconf** - async NETCONF transport for device connections
 - **aiohttp** - async HTTP client for the HTTP broker
 - **typer** - CLI framework

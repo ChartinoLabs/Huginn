@@ -219,11 +219,11 @@ Every connection accepts four common fields. Any other key is passed to the brok
 
 The protocol selects the broker that uses the connection:
 
-| Protocol                | Broker  | Library         |
-| ----------------------- | ------- | --------------- |
-| `ssh`                   | SSH     | scrapli         |
-| `netconf`               | NETCONF | scrapli-netconf |
-| `https`, `http`, `rest` | HTTP    | aiohttp         |
+| Protocol                | Broker  | Library                        |
+| ----------------------- | ------- | ------------------------------ |
+| `ssh`                   | SSH     | scrapli (preferred) or netmiko |
+| `netconf`               | NETCONF | scrapli-netconf                |
+| `https`, `http`, `rest` | HTTP    | aiohttp                        |
 
 When a device has several HTTP connections, the framework prefers `https`, then `http`, then `rest`.
 
@@ -231,7 +231,7 @@ If `credential` is omitted, `credentials.default` is used automatically.
 
 #### SSH Connection
 
-For CLI-based interaction via scrapli:
+For CLI-based interaction via scrapli (Linux/macOS, preferred) or netmiko (Windows, or when explicitly requested):
 
 ```yaml
 connections:
@@ -241,12 +241,23 @@ connections:
     port: 22                         # Optional: default 22
     credential: default              # Optional: reference to named credential
     # SSH-specific options:
-    auth_strict_key: false           # Optional: host key verification (scrapli default: true)
+    auth_strict_key: true            # Verify SSH host keys (default on both backends)
     timeout_socket: 30               # Optional: connection timeout
     timeout_ops: 60                  # Optional: operation timeout
+    ssh_transport: netmiko           # Optional: scrapli, netmiko, or auto (default)
 ```
 
-Options are passed through to the scrapli driver as keyword arguments, so any scrapli driver argument is accepted. The broker uses the `asyncssh` transport. Overriding `transport` with a synchronous transport such as `ssh2` fails, because the broker uses scrapli's async driver.
+The SSH broker supports two backends. When `ssh_transport` is `auto` (the default), it uses scrapli on Linux/macOS and netmiko on Windows. Set `ssh_transport: netmiko` or `ssh_transport: scrapli` to force a backend on any platform, for example to test the Windows path on a Mac:
+
+```yaml
+connections:
+  ssh:
+    protocol: ssh
+    host: 10.1.1.1
+    ssh_transport: netmiko            # Force Netmiko on macOS/Linux for testing
+```
+
+Scrapli-specific options are passed through to the scrapli driver as keyword arguments, so any scrapli driver argument is accepted. The Scrapli backend uses the `asyncssh` transport. Overriding `transport` with a synchronous transport such as `ssh2` fails, because that backend uses scrapli's async driver. Netmiko-specific options (e.g. `conn_timeout`, `banner_timeout`) are passed through to `ConnectHandler`. Options that only apply to one backend (e.g. `transport_options.asyncssh`) are ignored by the other.
 
 Options can also be nested under an `options:` mapping, which is flattened into the same set of options:
 
@@ -260,6 +271,17 @@ connections:
 ```
 
 Setting the same option both directly and inside `options:`, or placing `protocol`, `host`, `port` or `credential` inside `options:`, raises a `ConfigurationError` that names the device and connection. If a driver rejects an option at connect time, the error names the device, the connection, and the rejected option.
+
+##### SSH host key verification
+
+Both SSH backends default to `auth_strict_key: true` and reject unknown or changed host keys. Set `ssh_known_hosts_file: true` to use the current user's `~/.ssh/known_hosts` on either backend. Set `auth_strict_key: false` only if you intend to accept unknown hosts.
+
+| Backend            | Where trusted host keys come from                                                                                                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Scrapli (asyncssh) | With `ssh_known_hosts_file` omitted or `false`, Scrapli loads no file. Set it to `true` to search `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`, or give a path to try first.                                                       |
+| Netmiko (Paramiko) | Huginn sets `ssh_strict` and `system_host_keys` from `auth_strict_key`. By default Paramiko reads `~/.ssh/known_hosts`. A boolean `ssh_known_hosts_file` controls this lookup. A path enables `alt_host_keys` and supplies `alt_key_file`. |
+
+On Netmiko, explicit `ssh_strict`, `system_host_keys`, `alt_host_keys` and `alt_key_file` options take precedence individually. Paramiko checks the user's file first. To trust only the specified file, set `system_host_keys: false` and provide `ssh_known_hosts_file` with a path. A rejected key raises a `ConnectionError` identifying the host and the reason.
 
 ##### SSH Key Authentication
 
