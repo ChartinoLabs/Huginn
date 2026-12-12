@@ -505,7 +505,7 @@ class OperatorVolatileLearningTestCase(
         )
 
 
-_COMPACT_UNIT_SECONDS = {
+_DURATION_UNIT_SECONDS = {
     "y": 365 * 86400,
     "w": 604800,
     "d": 86400,
@@ -530,7 +530,7 @@ def _parse_compact_duration(duration: str) -> int:
     parts = match.groupdict()
     total = sum(
         int(parts[unit]) * seconds
-        for unit, seconds in _COMPACT_UNIT_SECONDS.items()
+        for unit, seconds in _DURATION_UNIT_SECONDS.items()
         if parts[unit] is not None
     )
     if parts["hh"] is not None:
@@ -543,9 +543,11 @@ _DAY_CLOCK_DURATION_RE = re.compile(
     r"(?P<d>\d+)[:+](?P<hh>\d+):(?P<mm>\d+):(?P<ss>\d+)"
 )
 
-# ``N day(s), HH:MM[:SS]`` (EOS, PAN-OS, Junos). A two-field clock is
-# hours and minutes, as in the BSD-style ``uptime`` line Junos prints.
+# ``N day(s), HH:MM[:SS]`` (EOS, PAN-OS, Junos), optionally prefixed by years.
+# A two-field clock is hours and minutes, as in the BSD-style ``uptime`` line
+# Junos prints.
 _VERBOSE_DAY_CLOCK_RE = re.compile(
+    r"(?:(?P<y>\d+)\s+years?,\s*)?"
     r"(?P<d>\d+)\s+days?,\s*(?P<hh>\d+):(?P<mm>\d+)(?::(?P<ss>\d+))?"
 )
 
@@ -560,7 +562,8 @@ def _parse_day_clock_duration(duration: str) -> int:
         return 0
     parts = match.groupdict()
     return (
-        int(parts["d"]) * 86400
+        int(parts.get("y") or 0) * _DURATION_UNIT_SECONDS["y"]
+        + int(parts["d"]) * _DURATION_UNIT_SECONDS["d"]
         + int(parts["hh"]) * 3600
         + int(parts["mm"]) * 60
         + int(parts["ss"] or 0)
@@ -573,15 +576,16 @@ def parse_duration_seconds(duration: str) -> int:
     Handles both verbose and compact forms emitted across different IOS
     commands:
 
-    - Verbose: ``"5 weeks, 2 days, 13 hours, 30 minutes, 45 seconds"``
+    - Verbose: ``"1 year, 5 weeks, 2 days, 13 hours, 30 minutes, 45 seconds"``
     - Compact: ``[Ny][Nw][Nd][Nh][Nm][Ns]`` in that order with every part
       optional (``"1d02h"``, ``"2w3d"``, ``"1y2w"``, ``"33m"``), optionally
       followed by ``"HH:MM:SS"`` (``"2d03:04:05"``, ``"29w5d 22:42:36"``)
     - Clock: ``"HH:MM:SS"``
     - Days and clock: ``"D:HH:MM:SS"`` (``"0:00:16:22"``), ``"D+HH:MM:SS"``
       (``"41+06:26:24"``), and ``"N days, HH:MM[:SS]"``
-      (``"2 days, 2:38:49"``, ``"154 days, 19:16"``). A two-field clock
-      after ``days,`` is hours and minutes.
+      (``"2 days, 2:38:49"``, ``"154 days, 19:16"``). The verbose form can
+      include a year count before the day count (``"1 year, 3 days, 2:38:49"``).
+      A two-field clock after ``days,`` is hours and minutes.
 
     Years count as 365 days. A compact string must match the grammar in
     full, so trailing or unknown content is never partially parsed.
@@ -594,20 +598,10 @@ def parse_duration_seconds(duration: str) -> int:
     if total:
         return total
     for count_s, unit in re.findall(
-        r"(\d+)\s+(week|day|hour|minute|second)s?",
+        r"(\d+)\s+(year|week|day|hour|minute|second)s?",
         duration,
     ):
-        count = int(count_s)
-        if unit == "week":
-            total += count * 604800
-        elif unit == "day":
-            total += count * 86400
-        elif unit == "hour":
-            total += count * 3600
-        elif unit == "minute":
-            total += count * 60
-        else:
-            total += count
+        total += int(count_s) * _DURATION_UNIT_SECONDS[unit[0]]
     if total:
         return total
     return _parse_compact_duration(duration)
