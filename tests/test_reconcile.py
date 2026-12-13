@@ -1244,3 +1244,22 @@ class TestReconcileRoundTrip:
             "tests": ["lp-t1-s1-post"],
             "target": {"os": ["nxos"]},
         }
+
+    @pytest.mark.parametrize("override", [None, False])
+    def test_fail_on_new(
+        self, tmp_path: Path, output: Output, override: bool | None
+    ) -> None:
+        """Preserve both nested overrides and explicit case opt-outs."""
+        data = self._plan_data(
+            {
+                "grand": {"groups": ["child"], "fail_on_new": False},
+                "child": {"tests": ["lp-t1"], "fail_on_new": True},
+            }
+        )
+        if override is not None:
+            data["test_cases"]["lp-t1"]["fail_on_new"] = override
+        plan = self._reconcile(tmp_path, output, data)
+        group = plan.test_case_groups["grand-s1-post"]
+        assert group.fail_on_new is False
+        assert plan.test_cases["lp-t1-s1-post"].fail_on_new is override
+        assert plan.resolve_fail_on_new(group, "lp-t1-s1-post") is (override is None)

@@ -10,6 +10,7 @@ The framework passes a `Context` object to every test method (`setup()`, `test()
 | ----------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
 | `test_id`         | `str`                          | Test case identifier from the test plan, for example `"1.0.0"`.                                                         |
 | `test_title`      | `str`                          | Test case title from the test plan.                                                                                     |
+| `fail_on_new`     | `bool`                         | Resolved [new-entry policy](test-plan.md#new-entries-in-static-tests) for this execution. Defaults to `False`.          |
 | `mode`            | `ExecutionMode`                | `ExecutionMode.LEARNING` or `ExecutionMode.TESTING`.                                                                    |
 | `testbed`         | `Testbed`                      | The full loaded testbed, including devices this test does not target.                                                   |
 | `targets`         | `list[Device]`                 | Devices this test case targets after target resolution.                                                                 |

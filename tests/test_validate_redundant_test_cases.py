@@ -190,3 +190,33 @@ def test_unreadable_learned_parameters_are_not_compared(
         (tmp_path / "parameters" / f"{test_id}.json").write_text("{", encoding="utf-8")
 
     assert _redundant_warnings(tmp_path, monkeypatch) == []
+
+
+def test_different_fail_on_new(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve group-level overrides before comparing cases."""
+    _stage_plan(tmp_path)
+    path = tmp_path / "test_plan.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["test_case_groups"]["post-group"]["fail_on_new"] = True
+    path.write_text(yaml.safe_dump(data))
+    assert not _redundant_warnings(tmp_path, monkeypatch)
+
+
+def test_fail_on_new_swapped_between_phases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two cases can each see both settings in opposite phases."""
+    _stage_plan(tmp_path)
+    path = tmp_path / "test_plan.yaml"
+    data = yaml.safe_load(path.read_text())
+    groups = data["test_case_groups"]
+    phases = data["scenarios"]["change"]["phases"]
+    for phase, case in (("pre-change", "POST"), ("post-change", "PRE")):
+        groups[phase] = {
+            "tests": [case],
+            "target": {"devices": ["leaf-01"]},
+            "fail_on_new": True,
+        }
+        phases[phase]["test_case_groups"].append(phase)
+    path.write_text(yaml.safe_dump(data))
+    assert not _redundant_warnings(tmp_path, monkeypatch)

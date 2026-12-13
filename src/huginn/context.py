@@ -34,3 +34,4 @@ class Context:
     # Merged data model shared by every job in the run, or None when none is
     # configured. Read-only: every nested dict and list rejects mutation.
     data_model: Mapping[str, object] | None = None
+    fail_on_new: bool = False

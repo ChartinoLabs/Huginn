@@ -58,6 +58,7 @@ class BgpNeighborStateParameters(TypedDict):
 class VerifyBgpNeighborState(LearningTestCase[BgpNeighborStateParameters]):
     """Value check for parsed BGP neighbor session state."""
 
+    supports_fail_on_new = True
     DESCRIPTION = (
         "Validate that each BGP neighbor's session state remains aligned with "
         "the learned baseline."
@@ -137,7 +138,9 @@ class VerifyBgpNeighborState(LearningTestCase[BgpNeighborStateParameters]):
                 )
                 continue
 
-            has_failures = False
+            added = sorted(current_values.keys() - expected_values.keys())
+            self.report_new_entries(context, device.name, added)
+            has_failures = context.fail_on_new and bool(added)
             for neighbor, expected_value in expected_values.items():
                 current_value = current_values.get(neighbor)
                 if current_value is None:
@@ -253,7 +256,7 @@ async def gather_state(self, context: Context) -> SomeParameters:
 This ensures that:
 
 - Devices with no data are recorded as `NOT_APPLICABLE` in the run results.
-- The parameter file only contains devices that have meaningful data.
+- The `devices` mapping only contains devices that have meaningful data.
 - `compare_state` does not report the dropped devices as missing a learned baseline. After `gather_state` returns, `LearningTestCase.test()` removes every target absent from `devices` from `context.targets`, so `compare_state` only walks the devices that have data.
 - In testing mode, a dropped device that the learned parameters contain had data when they were learned. The framework records it as `LOST_APPLICABILITY`, as it does for a device that lost command support, so the test fails instead of passing silently. See [Lost Applicability](../concepts/glossary.md#lost-applicability).
 - Downstream tooling (such as a prune command) can mechanically identify tests with no applicable targets and remove them from the test plan.
@@ -272,6 +275,21 @@ For each target, in this order:
 4. If `has_failures` is false at the end of the device loop body, emit one `PASSED` result for the device.
 
 For scalar (single-value-per-device) jobs, skip the `has_failures` accumulator - emit `FAILED` or `PASSED` directly.
+
+### Checking new entries
+
+For a static job that compares named entries, declare `supports_fail_on_new = True` on the class. The default is `False`. In `compare_state`, once both mappings are available, call the helper once per device with the names present only in the current data.
+
+```python
+added = sorted(current_values.keys() - expected_values.keys())
+self.report_new_entries(context, device.name, added)
+```
+
+An empty list produces no check. With `context.fail_on_new` enabled, the helper records a failure for each name. Otherwise it records one `INFO` check with the total and up to five names, leaving the test status unchanged. Continue checking learned entries. If your job emits a per-device success message, include strict additions in its failure flag as in the example above.
+
+Keep returning `{"devices": ...}` and omit devices with no data. For jobs that opt in, Huginn saves the names of those checked devices separately under `devices_without_data`. Devices that failed command support are excluded. The framework removes this key before rendering metadata and passing the baseline to `compare_state`. It handles previously empty devices that now have entries and removes them from both `context.targets` and the current device mapping before comparison. Keep your missing-baseline check for unknown devices.
+
+The [plan setting](../reference/test-plan.md#new-entries-in-static-tests) can change between runs. Never store it in learned parameters. Relearn older files to distinguish a checked, empty device from an unknown one.
 
 ## Variations by parameter cardinality
 

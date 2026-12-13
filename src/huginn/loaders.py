@@ -565,6 +565,7 @@ def _load_test_plan_file(
         test_cases=test_cases,
         test_case_groups=groups,
         scenarios=scenarios,
+        fail_on_new=_load_fail_on_new(data, "Test plan"),
         name=_load_optional_metadata_string(data.get("name"), "name"),
         description=_load_optional_metadata_string(
             data.get("description"), "description"
@@ -573,6 +574,15 @@ def _load_test_plan_file(
             _load_optional_metadata_mapping(data.get("data_model"), "data_model")
         ),
     )
+
+
+def _load_fail_on_new(data: Mapping[str, object], owner: str) -> bool | None:
+    if "fail_on_new" not in data:
+        return None
+    value = data["fail_on_new"]
+    if not isinstance(value, bool):
+        raise ConfigurationError(f"{owner} 'fail_on_new' must be a boolean")
+    return value
 
 
 def _load_optional_metadata_string(value: object, field: str) -> str | None:
@@ -610,7 +620,7 @@ def _validate_data_model_metadata(
 
 
 _SECTION_KEYS = frozenset({"test_cases", "test_case_groups", "scenarios"})
-_METADATA_SCALAR_KEYS = frozenset({"name", "description"})
+_METADATA_SCALAR_KEYS = frozenset({"name", "description", "fail_on_new"})
 _METADATA_MAPPING_KEYS = frozenset({"data_model"})
 _RECOGNIZED_KEYS = _SECTION_KEYS | _METADATA_SCALAR_KEYS | _METADATA_MAPPING_KEYS
 
@@ -661,12 +671,16 @@ def _merge_metadata_scalar(
     data: dict[str, object],
     *,
     source_path: Path,
-    scalars: dict[str, str],
+    scalars: dict[str, object],
     sources: dict[str, Path],
 ) -> None:
     """Extract and merge scalar metadata keys from one YAML file."""
     for key in _METADATA_SCALAR_KEYS:
-        raw = data.get(key)
+        raw = (
+            _load_fail_on_new(data, f"Test plan in {source_path}")
+            if key == "fail_on_new"
+            else data.get(key)
+        )
         if raw is None:
             continue
         if key in sources:
@@ -674,7 +688,7 @@ def _merge_metadata_scalar(
                 f"Duplicate metadata '{key}' defined in "
                 f"{sources[key]} and {source_path}"
             )
-        if not isinstance(raw, str):
+        if key != "fail_on_new" and not isinstance(raw, str):
             raise ConfigurationError(
                 f"Test plan '{key}' in {source_path} must be a string"
             )
@@ -727,7 +741,7 @@ def _load_test_plan_directory(
         "test_case_groups": {},
         "scenarios": {},
     }
-    metadata_scalars: dict[str, str] = {}
+    metadata_scalars: dict[str, object] = {}
     metadata_scalar_sources: dict[str, Path] = {}
     metadata_mappings: dict[str, dict[str, object]] = {}
     metadata_mapping_sources: dict[str, Path] = {}
@@ -781,8 +795,9 @@ def _load_test_plan_directory(
         test_cases=test_cases,
         test_case_groups=groups,
         scenarios=scenarios,
-        name=metadata_scalars.get("name"),
-        description=metadata_scalars.get("description"),
+        fail_on_new=cast(bool | None, metadata_scalars.get("fail_on_new")),
+        name=cast(str | None, metadata_scalars.get("name")),
+        description=cast(str | None, metadata_scalars.get("description")),
         data_model=_validate_data_model_metadata(metadata_mappings.get("data_model")),
     )
 
@@ -890,6 +905,7 @@ def _load_test_cases(data: dict[str, object]) -> dict[str, TestCaseDefinition]:
             category=meta.category,
             is_automated=meta.is_automated,
             metadata=meta.metadata,
+            fail_on_new=_load_fail_on_new(test_case_mapping, f"Test case '{test_id}'"),
         )
     return test_cases
 
@@ -970,6 +986,9 @@ def _parse_test_case_group(
     return (
         TestCaseGroup(
             identifier=group_name,
+            fail_on_new=_load_fail_on_new(
+                group_mapping, f"Test case group '{group_name}'"
+            ),
             tests=tests,
             name=display_name,
             description=description,
@@ -1091,15 +1110,9 @@ def _flatten_nested_test_case_groups(
     resolved: dict[str, TestCaseGroup] = {}
     for group_name, group in groups.items():
         flattened = flatten(group_name)
-        resolved[group_name] = TestCaseGroup(
-            identifier=group.identifier,
+        resolved[group_name] = replace(
+            group,
             tests=flattened.tests,
-            name=group.name,
-            description=group.description,
-            tags=group.tags,
-            target=group.target,
-            strategy=group.strategy,
-            exclude_tests=group.exclude_tests,
             inclusion_paths=nested_inclusion_paths(
                 {test_id: flattened.paths_for(test_id) for test_id in flattened.tests}
             ),
@@ -1107,16 +1120,17 @@ def _flatten_nested_test_case_groups(
     return resolved
 
 
-# What an inclusion path means for target resolution and tag filtering: the
-# ordered target selectors it applies and its set of tags.
-_PathKey = tuple[tuple[tuple[tuple[str, ...] | None, ...], ...], frozenset[str]]
+# Keep paths with different innermost overrides distinct until resolution.
+_PathKey = tuple[
+    tuple[tuple[tuple[str, ...] | None, ...], ...], frozenset[str], bool | None
+]
 
 
 @dataclass
 class _FlattenedGroup:
     """A group's flattened test IDs and the inclusion paths for each test.
 
-    Paths that mean the same for target resolution and tag filtering are
+    Paths with identical targets, tags and fail_on_new overrides are
     merged, keeping the union of their group IDs for ``--test-case-group``.
     Without the merge, stacked diamonds of nested groups would multiply the
     paths at every level.
@@ -1142,7 +1156,8 @@ class _FlattenedGroup:
             raise ConfigurationError(
                 f"Test case group '{self.identifier}' includes test '{test_id}' "
                 f"through more than {MAX_INCLUSION_PATHS} nested-group paths with "
-                "different targets or tags; simplify the nested groups"
+                "different targets, tags or fail_on_new settings; "
+                "simplify the nested groups"
             )
         test_paths[key] = path
 
@@ -1165,7 +1180,7 @@ def _path_key(path: InclusionPath) -> _PathKey:
         )
         for _, target in path.targets
     )
-    return targets, frozenset(path.tags)
+    return targets, frozenset(path.tags), path.fail_on_new
 
 
 def _flatten_group(
@@ -1192,6 +1207,11 @@ def _flatten_group(
                     test_id,
                     InclusionPath(
                         groups=(include, *child_path.groups),
+                        fail_on_new=(
+                            child_path.fail_on_new
+                            if child_path.fail_on_new is not None
+                            else child_group.fail_on_new
+                        ),
                         targets=(*own_target, *child_path.targets),
                         tags=tuple(
                             dict.fromkeys((*child_group.tags, *child_path.tags))
