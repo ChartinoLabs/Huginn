@@ -4,6 +4,30 @@ All notable changes to Huginn are documented in this file.
 
 <!-- towncrier release notes start -->
 
+## 0.8.0 - 2026-12-13
+
+### Breaking Changes
+
+- Huginn now requires Python 3.11 or later. Python 3.10 is no longer supported.
+
+### Added
+
+- Added Netmiko as an alternative SSH backend, selectable per-connection with `ssh_transport: netmiko` (or `auto` which picks Netmiko on Windows and Scrapli elsewhere), so SSH jobs run on Windows where scrapli 2026.10+ has no Windows wheel. The framework still prefers Scrapli on Linux/macOS. Install with `pip install huginn-framework[netmiko]` on non-Windows to use the Netmiko path.
+- Set `fail_on_new: true` on a test plan, group or test case to fail supported static checks when new entries appear. By default these jobs report additions without failing, including on devices that had no data during learning.
+
+### Fixed
+
+- Count years in verbose uptime strings so phase comparisons do not falsely report a reset when uptime crosses a year boundary.
+- Huginn reconnects lost device sessions and retries interrupted show commands and reads once. A session that fails to close no longer changes the run outcome or prevents results and reports from being written.
+- The testbed reference now describes the ACI APIC as `os: apic` and leaf and spine switches as `os: aci`, matching how ACI catalog jobs target them: CLI jobs target `aci` and APIC REST jobs target `apic`.
+
+### Internal
+
+- Dropped xenon in favour of Ruff's built-in cyclomatic complexity checks (C90/mccabe, max-complexity 10). ([#372](https://github.com/ChartinoLabs/Huginn/pull/372))
+- Added `RELEASING.md`, which describes how to cut a release.
+- Updated the development and docs dependencies (ruff 0.17.6, ty 0.0.107, pre-commit 4.7.0, pytest-asyncio 1.5.0, mdformat 1.0.0 with mdformat-gfm in place of mdformat-tables, mkdocs-material 9.8.2), the locked runtime dependencies (typer 0.29.2, markdown 3.11.3), the ruff pre-commit hook, and the GitHub Actions (setup-uv v10.4.0, setup-python v7). scrapli stays capped below 2026.10.
+
+
 ## 0.7.0 - 2026-11-18
 
 ### Added

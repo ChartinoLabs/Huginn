@@ -1,1 +1,0 @@
-Set `fail_on_new: true` on a test plan, group or test case to fail supported static checks when new entries appear. By default these jobs report additions without failing, including on devices that had no data during learning.

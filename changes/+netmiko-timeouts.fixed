@@ -1,1 +1,0 @@
-The `timeout_socket` and `timeout_ops` SSH connection options now work with Netmiko. Previously the connection failed because Netmiko rejected them.
