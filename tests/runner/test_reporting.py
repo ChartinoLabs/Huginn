@@ -51,6 +51,39 @@ def test_run_records_command_executions_in_report(
     assert command_execution["parsed"] == {"vendor": "cisco"}
 
 
+def test_errored_test_case_keeps_command_executions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Output recorded before a script raises is still in the report."""
+    stage_runner_fixture(tmp_path, "command_recording")
+    job = tmp_path / "jobs/test_verify_command_recording.py"
+    recorded = 'context.results.add_result(ResultStatus.PASSED, "command recorded")'
+    source = job.read_text(encoding="utf-8")
+    assert recorded in source
+    job.write_text(
+        source.replace(recorded, 'raise RuntimeError("boom")'), encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    CliRunner().invoke(
+        app,
+        [
+            "run",
+            "--mode",
+            "testing",
+            "--testbed",
+            str(tmp_path / "testbed.yaml"),
+            "--plan",
+            str(tmp_path / "test_plan.yaml"),
+        ],
+    )
+
+    test_case = first_test_case(load_report(tmp_path))
+    assert test_case["status"] == "errored"
+    assert test_case["command_executions"][0]["output"] == "ok:leaf-01"
+
+
 def test_run_json_carries_descriptions_for_run_and_blocked_phases(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
