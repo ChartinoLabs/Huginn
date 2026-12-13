@@ -29,6 +29,7 @@ from huginn.loaders import ConfigurationError, load_plan_data_model, load_test_p
 from huginn.logging_helpers import log_debug, log_info, log_warning
 from huginn.models import (
     CheckResult,
+    CommandExecution,
     Device,
     ExecutedPhase,
     ExecutedScenario,
@@ -2114,6 +2115,7 @@ async def _execute_test_case_once(
             group_name=group.identifier,
             definition=definition,
             checks=result_collector.checks,
+            command_executions=result_collector.command_executions,
             error=test_error,
             error_code=ErrorCode.EXECUTION_ERROR,
             error_traceback=test_error_traceback,
@@ -2152,6 +2154,7 @@ def _errored_test_case(
     error: str,
     error_code: ErrorCode,
     checks: list[CheckResult] | None = None,
+    command_executions: list[CommandExecution] | None = None,
     error_traceback: str | None = None,
 ) -> ExecutedTestCase:
     """Build a standardized errored test case output."""
@@ -2165,7 +2168,7 @@ def _errored_test_case(
         status=ResultStatus.ERRORED.value,
         metadata_sections=[],
         checks=normalized_checks,
-        command_executions=[],
+        command_executions=command_executions or [],
         error=error,
         error_code=error_code.value,
         error_traceback=error_traceback,
