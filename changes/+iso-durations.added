@@ -1,1 +1,0 @@
-`parse_duration_seconds` reads ISO 8601 durations such as `PT1M6S`, which NX-OS prints in JSON output.
