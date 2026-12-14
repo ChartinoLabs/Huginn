@@ -8,6 +8,7 @@ operations.
 import json
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiohttp
@@ -31,6 +32,34 @@ from huginn.brokers.protocol import (
 )
 
 PROTOCOL_VERSION = 1
+
+
+def _needs_apic_login(config: ConnectionConfig) -> bool:
+    """Return whether the device is an APIC, which has no basic authentication."""
+    return config.os == "apic" and {"username", "password"} <= config.credentials.keys()
+
+
+async def _login_apic(session: aiohttp.ClientSession, config: ConnectionConfig) -> None:
+    """Log in to an APIC, which keeps the session in a cookie."""
+    body = {
+        "aaaUser": {
+            "attributes": {
+                "name": config.credentials["username"],
+                "pwd": config.credentials["password"],
+            }
+        }
+    }
+    try:
+        async with session.post("/api/aaaLogin.json", json=body) as response:
+            status = response.status
+    except Exception as e:
+        raise ConnectionError(
+            f"APIC login to {config.host} failed: {str(e) or type(e).__name__}"
+        ) from e
+    if status in (401, 403):
+        raise AuthenticationError(f"APIC login to {config.host} refused: {status}")
+    if status != 200:
+        raise ConnectionError(f"APIC login to {config.host} failed: {status}")
 
 
 class HTTPBroker:
@@ -123,7 +152,9 @@ class HTTPBroker:
 
         # Add authentication
         auth = None
-        if "username" in config.credentials and "password" in config.credentials:
+        if _needs_apic_login(config):
+            pass  # The login below sets a session cookie instead.
+        elif "username" in config.credentials and "password" in config.credentials:
             auth = aiohttp.BasicAuth(
                 config.credentials["username"],
                 config.credentials["password"],
@@ -149,9 +180,18 @@ class HTTPBroker:
                 auth=auth,
                 timeout=timeout,
                 connector=connector,
+                # The default jar drops cookies from hosts given as an IP address.
+                cookie_jar=aiohttp.CookieJar(unsafe=_needs_apic_login(config)),
             )
         except Exception as e:
             raise ConnectionError(f"Failed to create HTTP session: {e}") from e
+
+        if _needs_apic_login(config):
+            try:
+                await _login_apic(session, config)
+            except BaseException:
+                await session.close()
+                raise
 
         self._sessions[config.device_name] = session
         self._configs[config.device_name] = config
@@ -269,6 +309,24 @@ class HTTPBroker:
             "HTTP broker does not support configure. Use edit() instead."
         )
 
+    async def _retry_after_login(
+        self,
+        handle: ConnectionHandle,
+        request: Callable[[], Awaitable[CommandResult]],
+    ) -> CommandResult:
+        """Run a request, and once more after a new login if the APIC refuses it.
+
+        APIC sessions expire after a few minutes, also between requests of one run.
+        """
+        try:
+            return await request()
+        except AuthenticationError:
+            config = self._configs.get(handle.device_name)
+            if config is None or not _needs_apic_login(config):
+                raise
+        await _login_apic(self._sessions[handle.device_name], config)
+        return await request()
+
     def _parse_request_body(self, config: str | Any) -> Any:  # noqa: ANN401
         """Parse request body, attempting JSON decode if string.
 
@@ -310,6 +368,17 @@ class HTTPBroker:
             TimeoutError: If the request times out.
             OperationError: If the request fails.
         """
+        return await self._retry_after_login(
+            handle, lambda: self._get(handle, path, **kwargs)
+        )
+
+    async def _get(
+        self,
+        handle: ConnectionHandle,
+        path: str,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        """Send one GET request."""
         if handle.device_name not in self._sessions:
             raise NotConnectedError(f"No session for {handle.device_name}")
 
@@ -381,6 +450,17 @@ class HTTPBroker:
             TimeoutError: If the request times out.
             OperationError: If the request fails.
         """
+        return await self._retry_after_login(
+            handle, lambda: self._edit(handle, config, **kwargs)
+        )
+
+    async def _edit(
+        self,
+        handle: ConnectionHandle,
+        config: str,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> CommandResult:
+        """Send one POST, PUT, PATCH or DELETE request."""
         if handle.device_name not in self._sessions:
             raise NotConnectedError(f"No session for {handle.device_name}")
 
