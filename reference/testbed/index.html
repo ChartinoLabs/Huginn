@@ -2708,7 +2708,7 @@
 </tr>
 </tbody>
 </table>
-<p>The HTTP broker uses basic authentication when the credential has both <code>username</code> and <code>password</code>. Otherwise, if it has a <code>token</code>, it sends <code>Authorization: &lt;token_type&gt; &lt;token&gt;</code>. A credential with only <code>username</code> and <code>token</code> therefore authenticates with the token.</p>
+<p>For a device with <code>os: apic</code>, the HTTP broker logs in to the APIC with <code>username</code> and <code>password</code> when it connects, and again when the session expires. For other devices, it uses basic authentication when the credential has both. Otherwise, if it has a <code>token</code>, it sends <code>Authorization: &lt;token_type&gt; &lt;token&gt;</code>. A credential with only <code>username</code> and <code>token</code> therefore authenticates with the token.</p>
 <h3 id="device-definition">Device Definition<a class="headerlink" href="#device-definition" title="Permanent link">&para;</a></h3>
 <p>Each device is a key under <code>devices</code>. The key serves as the device identifier/name:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">devices</span><span class="p">:</span>
@@ -3371,13 +3371,13 @@
 </tr>
 </tbody>
 </table>
-<p>For SSH, <code>ios</code> and <code>iosxe</code> both map to scrapli's <code>cisco_iosxe</code> platform, and <code>nxos</code> and <code>aci</code> both map to <code>cisco_nxos</code>. ACI leaf and spine switches run an NX-OS-derived OS, so their SSH CLI behaves like NX-OS. The HTTP broker does not use <code>os</code>, so a device reached only over HTTP can use any identifier.</p>
+<p>For SSH, <code>ios</code> and <code>iosxe</code> both map to scrapli's <code>cisco_iosxe</code> platform, and <code>nxos</code> and <code>aci</code> both map to <code>cisco_nxos</code>. ACI leaf and spine switches run an NX-OS-derived OS, so their SSH CLI behaves like NX-OS. The HTTP broker uses only <code>apic</code>, to log in to the APIC, so any other device reached only over HTTP can use any identifier.</p>
 <p>The <code>os</code> value is also used for OS-based test targeting (<code>target.os</code> in the test plan) and is available to tests as <code>device.os</code>. It does not set any connection parameter defaults.</p>
 <h3 id="aci-fabric">ACI Fabric<a class="headerlink" href="#aci-fabric" title="Permanent link">&para;</a></h3>
 <p>Describe leaf and spine switches as <code>os: aci</code> and the APIC as <code>os: apic</code>. ACI jobs that run CLI commands on a switch target <code>aci</code>, and jobs that call the APIC REST API target <code>apic</code>, so <code>huginn import</code> selects each kind only for the devices it can run on.</p>
 <ul>
 <li>Leaf and spine switches connect over SSH. The SSH broker drives them as NX-OS. Jobs that call <code>mn.parse(os=device.os, ...)</code> use Muninn's Cisco ACI OS, which needs a Muninn release newer than 0.8.0 (Muninn 0.8.0 rejects <code>aci</code>). ACI is its own OS in Muninn: only the NX-OS parsers registered for ACI parse ACI output, and any other command raises <code>ParserNotFoundError</code>.</li>
-<li>The APIC connects over REST. The HTTP broker does not use <code>os</code>. Give the APIC no SSH connection: the SSH broker does not know <code>apic</code> and fails with <code>Unsupported OS 'apic'</code>.</li>
+<li>The APIC connects over REST, and the broker logs in with the credential's <code>username</code> and <code>password</code>. Give the APIC no SSH connection: the SSH broker does not know <code>apic</code> and fails with <code>Unsupported OS 'apic'</code>.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="nt">devices</span><span class="p">:</span>
 <a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="w">  </span><span class="nt">apic-1</span><span class="p">:</span>
