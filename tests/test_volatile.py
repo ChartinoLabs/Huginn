@@ -770,6 +770,35 @@ def test_parse_duration_verbose_forms(duration: str, expected: int) -> None:
     assert parse_duration_seconds(duration) == expected
 
 
+@pytest.mark.parametrize(
+    "duration, expected",
+    [
+        # NX-OS ``| json native`` uptimes
+        ("PT1M6S", 66),
+        ("PT45S", 45),
+        ("P1DT2H3M4S", _DAY + 2 * 3600 + 3 * 60 + 4),
+        ("P22DT10H", 22 * _DAY + 10 * 3600),
+        ("P1Y2M3DT4H5M6S", _YEAR + 63 * _DAY + 4 * 3600 + 5 * 60 + 6),
+        ("P3W", 3 * _WEEK),
+        ("P1M", 30 * _DAY),
+        ("PT1M", 60),
+        ("PT12.75S", 12),
+        # Not durations
+        ("PT0S", 0),
+        ("P", 0),
+        ("PT", 0),
+        ("P1DT", 0),
+        ("PT1M6S ago", 0),
+        ("PT1H2", 0),
+    ],
+)
+def test_parse_duration_iso_forms(duration: str, expected: int) -> None:
+    """ISO 8601 durations parse to total seconds."""
+    from huginn import parse_duration_seconds
+
+    assert parse_duration_seconds(duration) == expected
+
+
 def test_parse_duration_increases_across_year_boundary() -> None:
     """Cisco-style uptime keeps increasing across a year boundary."""
     from huginn import parse_duration_seconds

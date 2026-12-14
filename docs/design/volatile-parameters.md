@@ -234,7 +234,8 @@ clock: `"D:HH:MM:SS"` (`"0:00:16:22"`), `"D+HH:MM:SS"`
 (`"41+06:26:24"`), and `"N days, HH:MM:SS"` (`"2 days, 2:38:49"`). A verbose
 day count can be preceded by a year count (`"1 year, 3 days, 2:38:49"`). In the
 `"N days, HH:MM"` form (`"154 days, 19:16"`), the two-field clock is
-hours and minutes. Years count as 365 days. Strings it cannot parse in
+hours and minutes. ISO 8601 durations (`"P1DT2H3M4S"`) work too. Years count
+as 365 days, ISO 8601 months as 30. Strings it cannot parse in
 full, such as `"never"`, return `0`.
 
 The `"any"` operator is useful at phase boundaries where the impact on
