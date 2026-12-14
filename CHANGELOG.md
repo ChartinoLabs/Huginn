@@ -4,6 +4,19 @@ All notable changes to Huginn are documented in this file.
 
 <!-- towncrier release notes start -->
 
+## 0.9.0 - 2026-12-14
+
+### Added
+
+- The HTTP broker logs in to devices with `os: apic` and renews the session when it expires.
+- `parse_duration_seconds` reads ISO 8601 durations such as `PT1M6S`, which NX-OS prints in JSON output.
+- `parse_duration_seconds` reads uptimes with milliseconds such as `01:07:33:32.000`, which an APIC returns.
+
+### Fixed
+
+- Reports now include the commands a test case recorded before it errored. Previously the output that caused the error was lost.
+
+
 ## 0.8.0 - 2026-12-13
 
 ### Breaking Changes

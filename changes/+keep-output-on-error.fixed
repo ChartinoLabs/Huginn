@@ -1,1 +1,0 @@
-Reports now include the commands a test case recorded before it errored. Previously the output that caused the error was lost.

@@ -1,1 +1,0 @@
-`parse_duration_seconds` reads uptimes with milliseconds such as `01:07:33:32.000`, which an APIC returns.

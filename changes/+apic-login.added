@@ -1,1 +1,0 @@
-The HTTP broker logs in to devices with `os: apic` and renews the session when it expires.
