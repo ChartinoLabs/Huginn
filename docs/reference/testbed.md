@@ -167,7 +167,7 @@ credentials:
 | `token`       | HTTP               | API token sent in the `Authorization` header                                      |
 | `token_type`  | HTTP               | Prefix for the `Authorization` header value. Default: `Bearer`                    |
 
-The HTTP broker uses basic authentication when the credential has both `username` and `password`. Otherwise, if it has a `token`, it sends `Authorization: <token_type> <token>`. A credential with only `username` and `token` therefore authenticates with the token.
+For a device with `os: apic`, the HTTP broker logs in to the APIC with `username` and `password` when it connects, and again when the session expires. For other devices, it uses basic authentication when the credential has both. Otherwise, if it has a `token`, it sends `Authorization: <token_type> <token>`. A credential with only `username` and `token` therefore authenticates with the token.
 
 ### Device Definition
 
@@ -687,7 +687,7 @@ The loader accepts any non-empty string for `os`. The SSH and NETCONF brokers ch
 | `eos`      | Arista EOS    | Yes | No      |
 | `junos`    | Juniper Junos | Yes | Yes     |
 
-For SSH, `ios` and `iosxe` both map to scrapli's `cisco_iosxe` platform, and `nxos` and `aci` both map to `cisco_nxos`. ACI leaf and spine switches run an NX-OS-derived OS, so their SSH CLI behaves like NX-OS. The HTTP broker does not use `os`, so a device reached only over HTTP can use any identifier.
+For SSH, `ios` and `iosxe` both map to scrapli's `cisco_iosxe` platform, and `nxos` and `aci` both map to `cisco_nxos`. ACI leaf and spine switches run an NX-OS-derived OS, so their SSH CLI behaves like NX-OS. The HTTP broker uses only `apic`, to log in to the APIC, so any other device reached only over HTTP can use any identifier.
 
 The `os` value is also used for OS-based test targeting (`target.os` in the test plan) and is available to tests as `device.os`. It does not set any connection parameter defaults.
 
@@ -696,7 +696,7 @@ The `os` value is also used for OS-based test targeting (`target.os` in the test
 Describe leaf and spine switches as `os: aci` and the APIC as `os: apic`. ACI jobs that run CLI commands on a switch target `aci`, and jobs that call the APIC REST API target `apic`, so `huginn import` selects each kind only for the devices it can run on.
 
 - Leaf and spine switches connect over SSH. The SSH broker drives them as NX-OS. Jobs that call `mn.parse(os=device.os, ...)` use Muninn's Cisco ACI OS, which needs a Muninn release newer than 0.8.0 (Muninn 0.8.0 rejects `aci`). ACI is its own OS in Muninn: only the NX-OS parsers registered for ACI parse ACI output, and any other command raises `ParserNotFoundError`.
-- The APIC connects over REST. The HTTP broker does not use `os`. Give the APIC no SSH connection: the SSH broker does not know `apic` and fails with `Unsupported OS 'apic'`.
+- The APIC connects over REST, and the broker logs in with the credential's `username` and `password`. Give the APIC no SSH connection: the SSH broker does not know `apic` and fails with `Unsupported OS 'apic'`.
 
 ```yaml
 devices:
