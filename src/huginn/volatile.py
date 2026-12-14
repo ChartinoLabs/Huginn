@@ -539,9 +539,10 @@ def _parse_compact_duration(duration: str) -> int:
     return total
 
 
-# ``D:HH:MM:SS`` (IOS-XE SD-WAN) or ``D+HH:MM:SS`` (Junos process summary).
+# ``D:HH:MM:SS`` (IOS-XE SD-WAN), ``D:HH:MM:SS.mmm`` (APIC) or
+# ``D+HH:MM:SS`` (Junos process summary).
 _DAY_CLOCK_DURATION_RE = re.compile(
-    r"(?P<d>\d+)[:+](?P<hh>\d+):(?P<mm>\d+):(?P<ss>\d+)"
+    r"(?P<d>\d+)[:+](?P<hh>\d+):(?P<mm>\d+):(?P<ss>\d+)(?:\.\d+)?"
 )
 
 # ``N day(s), HH:MM[:SS]`` (EOS, PAN-OS, Junos), optionally prefixed by years.
@@ -602,7 +603,8 @@ def parse_duration_seconds(duration: str) -> int:
       optional (``"1d02h"``, ``"2w3d"``, ``"1y2w"``, ``"33m"``), optionally
       followed by ``"HH:MM:SS"`` (``"2d03:04:05"``, ``"29w5d 22:42:36"``)
     - Clock: ``"HH:MM:SS"``
-    - Days and clock: ``"D:HH:MM:SS"`` (``"0:00:16:22"``), ``"D+HH:MM:SS"``
+    - Days and clock: ``"D:HH:MM:SS"`` (``"0:00:16:22"``, and
+      ``"01:07:33:32.000"`` with the fraction dropped), ``"D+HH:MM:SS"``
       (``"41+06:26:24"``), and ``"N days, HH:MM[:SS]"``
       (``"2 days, 2:38:49"``, ``"154 days, 19:16"``). The verbose form can
       include a year count before the day count (``"1 year, 3 days, 2:38:49"``).
