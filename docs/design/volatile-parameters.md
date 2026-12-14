@@ -230,7 +230,8 @@ accepts verbose strings (`"1 year, 5 weeks, 2 days, 13 hours"`), compact
 strings of the form `[Ny][Nw][Nd][Nh][Nm][Ns]` in that order
 (`"1d02h"`, `"2w3d"`, `"1y2w"`), and `"HH:MM:SS"`, alone or after a
 compact prefix (`"2d03:04:05"`). It also accepts a day count before a
-clock: `"D:HH:MM:SS"` (`"0:00:16:22"`), `"D+HH:MM:SS"`
+clock: `"D:HH:MM:SS"` (`"0:00:16:22"` or
+`"01:07:33:32.000"`, whose fraction is dropped), `"D+HH:MM:SS"`
 (`"41+06:26:24"`), and `"N days, HH:MM:SS"` (`"2 days, 2:38:49"`). A verbose
 day count can be preceded by a year count (`"1 year, 3 days, 2:38:49"`). In the
 `"N days, HH:MM"` form (`"154 days, 19:16"`), the two-field clock is

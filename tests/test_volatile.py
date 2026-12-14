@@ -859,6 +859,9 @@ def test_parse_duration_compact_forms(duration: str, expected: int) -> None:
         ("0:00:16:22", 16 * 60 + 22),
         ("6:13:58:46", 6 * _DAY + 13 * 3600 + 58 * 60 + 46),
         ("90:21:24:08", 90 * _DAY + 21 * 3600 + 24 * 60 + 8),
+        # DD:HH:MM:SS.mmm from the APIC, whose fraction is dropped
+        ("01:07:33:32.000", _DAY + 7 * 3600 + 33 * 60 + 32),
+        ("00:00:00:09.871", 9),
         # D+HH:MM:SS from Junos ``show system processes summary`` / ``brief``
         ("41+06:26:24", 41 * _DAY + 6 * 3600 + 26 * 60 + 24),
         ("87+21:25:46", 87 * _DAY + 21 * 3600 + 25 * 60 + 46),
@@ -904,6 +907,7 @@ def test_parse_duration_day_clock_forms(duration: str, expected: int) -> None:
         "+06:26:24",
         "41+06:26",
         "0:00:16:22 ago",
+        "01:07:33:32.",
     ],
 )
 def test_parse_duration_unknown_returns_zero(duration: str) -> None:
