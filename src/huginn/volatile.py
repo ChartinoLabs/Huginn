@@ -571,6 +571,26 @@ def _parse_day_clock_duration(duration: str) -> int:
     )
 
 
+# ISO 8601 (``P1DT2H3M4S``), from NX-OS ``| json native`` and REST APIs.
+_ISO_DURATION_RE = re.compile(
+    r"P(?=.)(?:(?P<y>\d+)Y)?(?:(?P<mo>\d+)M)?(?:(?P<w>\d+)W)?(?:(?P<d>\d+)D)?"
+    r"(?:T(?=.)(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:(?P<s>\d+)(?:\.\d+)?S)?)?"
+)
+
+
+def _parse_iso_duration(duration: str) -> int:
+    """Parse an ISO 8601 duration, returning ``0`` unless the whole string matches."""
+    match = _ISO_DURATION_RE.fullmatch(duration.strip())
+    if match is None:
+        return 0
+    parts = {unit: int(count or 0) for unit, count in match.groupdict().items()}
+    # A month has no fixed length. 30 days keeps P1M below P31D and P12M below P1Y.
+    total = parts.pop("mo") * 30 * _DURATION_UNIT_SECONDS["d"]
+    return total + sum(
+        count * _DURATION_UNIT_SECONDS[unit] for unit, count in parts.items()
+    )
+
+
 def parse_duration_seconds(duration: str) -> int:
     """Parse a Cisco-style duration string to total seconds.
 
@@ -587,15 +607,17 @@ def parse_duration_seconds(duration: str) -> int:
       (``"2 days, 2:38:49"``, ``"154 days, 19:16"``). The verbose form can
       include a year count before the day count (``"1 year, 3 days, 2:38:49"``).
       A two-field clock after ``days,`` is hours and minutes.
+    - ISO 8601: ``"P1DT2H3M4S"``, ``"PT45S"``, with fractions of a second dropped
 
-    Years count as 365 days. A compact string must match the grammar in
-    full, so trailing or unknown content is never partially parsed.
+    Years count as 365 days and ISO 8601 months as 30. A compact or ISO
+    string must match the grammar in full, so trailing or unknown content is
+    never partially parsed.
 
     Unknown formats return ``0`` rather than raising, consistent with how
     the function is typically used for monotonic comparison values where
     a missing value should simply fail the ``gt``/``gte`` check.
     """
-    total = _parse_day_clock_duration(duration)
+    total = _parse_day_clock_duration(duration) or _parse_iso_duration(duration)
     if total:
         return total
     for count_s, unit in re.findall(
