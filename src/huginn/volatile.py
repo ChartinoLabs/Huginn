@@ -588,7 +588,7 @@ _ISO_DURATION_RE = re.compile(
 
 
 def _parse_iso_duration(duration: str) -> int | None:
-    """Parse an ISO 8601 duration, or return ``None`` unless the whole string matches."""
+    """Parse an ISO 8601 duration, or return ``None`` unless it all matches."""
     match = _ISO_DURATION_RE.fullmatch(duration.strip())
     if match is None:
         return None
