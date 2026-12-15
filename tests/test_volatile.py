@@ -806,7 +806,7 @@ def test_parse_duration_increases_across_year_boundary() -> None:
     prior = parse_duration_seconds("52 weeks, 0 days")
     current = parse_duration_seconds("1 year, 0 weeks, 0 days")
 
-    assert prior < current
+    assert prior is not None and current is not None and prior < current
 
 
 @pytest.mark.parametrize(
