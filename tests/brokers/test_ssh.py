@@ -184,6 +184,48 @@ class TestConnect:
             assert handle.state == ConnectionState.CONNECTED
 
     @pytest.mark.asyncio
+    async def test_connect_viptela_turns_off_paging(self, broker: SSHBroker) -> None:
+        """An os: viptela device connects as generic and sends paginate false."""
+        config = ConnectionConfig(
+            device_name="vsmart-1",
+            host="192.0.2.21",
+            port=22,
+            os="viptela",
+            credentials={"username": "admin", "password": "secret"},
+            options={},
+        )
+        with patch("huginn.brokers.ssh.AsyncGenericDriver") as mock_driver_class:
+            mock_driver_class.return_value = AsyncMock()
+
+            await broker.connect(config)
+
+            kwargs = mock_driver_class.call_args.kwargs
+            assert "platform" not in kwargs
+            conn = AsyncMock()
+            await kwargs["on_open"](conn)
+            conn.send_command.assert_awaited_once_with("paginate false")
+
+    @pytest.mark.asyncio
+    async def test_connect_ise_uses_iosxe_platform(self, broker: SSHBroker) -> None:
+        """An os: ise node connects with scrapli's cisco_iosxe platform."""
+        config = ConnectionConfig(
+            device_name="ise-1",
+            host="192.0.2.31",
+            port=22,
+            os="ise",
+            credentials={"username": "admin", "password": "secret"},
+            options={},
+        )
+        with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
+            mock_driver_class.return_value = AsyncMock()
+
+            await broker.connect(config)
+
+            kwargs = mock_driver_class.call_args.kwargs
+            assert kwargs["platform"] == "cisco_iosxe"
+            assert "on_open" not in kwargs
+
+    @pytest.mark.asyncio
     async def test_connect_auth_failure(
         self, broker: SSHBroker, connection_config: ConnectionConfig
     ) -> None:
