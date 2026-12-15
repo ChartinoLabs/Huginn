@@ -167,7 +167,7 @@ An async method. The framework calls it once per execution and expects an iterab
 
 - `device` - the device name.
 - `series_key` - the per-object identity within this device's contribution to the series. For BGP, this is typically the neighbor address. For OSPF, the LSA ID. For per-device scalars, use the device name or an empty string.
-- `value` - the comparable scalar. **Must be an `int`** for operator-based comparisons (`gte`, `lt`, etc.). For duration strings, parse to seconds with `huginn.parse_duration_seconds(...)`.
+- `value` - the comparable scalar. **Must be an `int`** for operator-based comparisons (`gte`, `lt`, etc.). For duration strings, parse to seconds with `huginn.parse_duration_seconds(...)`, which returns `None` for a string it can't parse; the comparison then fails.
 - `raw` - the human-readable form of the value, recorded in the observation log alongside the comparable scalar. Useful for debugging.
 - `extra` - optional dict of additional context attached to the observation in the log. Its keys are merged over `series`, `value`, `raw`, and `device` in the record, so do not reuse those names (see [Common pitfalls](#common-pitfalls)).
 

@@ -783,16 +783,16 @@ def test_parse_duration_verbose_forms(duration: str, expected: int) -> None:
         ("P1M", 30 * _DAY),
         ("PT1M", 60),
         ("PT12.75S", 12),
-        # Not durations
         ("PT0S", 0),
-        ("P", 0),
-        ("PT", 0),
-        ("P1DT", 0),
-        ("PT1M6S ago", 0),
-        ("PT1H2", 0),
+        # Not durations
+        ("P", None),
+        ("PT", None),
+        ("P1DT", None),
+        ("PT1M6S ago", None),
+        ("PT1H2", None),
     ],
 )
-def test_parse_duration_iso_forms(duration: str, expected: int) -> None:
+def test_parse_duration_iso_forms(duration: str, expected: int | None) -> None:
     """ISO 8601 durations parse to total seconds."""
     from huginn import parse_duration_seconds
 
@@ -806,7 +806,7 @@ def test_parse_duration_increases_across_year_boundary() -> None:
     prior = parse_duration_seconds("52 weeks, 0 days")
     current = parse_duration_seconds("1 year, 0 weeks, 0 days")
 
-    assert prior < current
+    assert prior is not None and current is not None and prior < current
 
 
 @pytest.mark.parametrize(
@@ -910,8 +910,27 @@ def test_parse_duration_day_clock_forms(duration: str, expected: int) -> None:
         "01:07:33:32.",
     ],
 )
-def test_parse_duration_unknown_returns_zero(duration: str) -> None:
-    """Unparseable durations return zero rather than raising or truncating."""
+def test_parse_duration_unknown_returns_none(duration: str) -> None:
+    """Unparseable durations return None rather than raising or truncating."""
+    from huginn import parse_duration_seconds
+
+    assert parse_duration_seconds(duration) is None
+
+
+@pytest.mark.parametrize("duration", ["0:00:00:00", "PT0S", "00:00:00", "0 seconds"])
+def test_parse_duration_zero_is_not_unknown(duration: str) -> None:
+    """A real zero duration is 0, not None."""
     from huginn import parse_duration_seconds
 
     assert parse_duration_seconds(duration) == 0
+
+
+@pytest.mark.parametrize("operator", ["gte", "gt", "lt", "lte"])
+def test_unparseable_duration_fails_every_operator(operator: str) -> None:
+    """Unreadable values never pass, on either side or both (issue #292)."""
+    from huginn import parse_duration_seconds
+
+    never, known = parse_duration_seconds("never"), parse_duration_seconds("1d02h")
+    assert not apply_operator(operator, never, known)
+    assert not apply_operator(operator, known, never)
+    assert not apply_operator(operator, never, parse_duration_seconds("n/a"))
