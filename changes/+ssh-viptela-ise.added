@@ -1,1 +1,0 @@
-The SSH broker connects to Cisco SD-WAN controllers and vEdge routers (`os: viptela`) and to the Cisco ISE admin CLI (`os: ise`).

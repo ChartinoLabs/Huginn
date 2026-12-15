@@ -4,6 +4,19 @@ All notable changes to Huginn are documented in this file.
 
 <!-- towncrier release notes start -->
 
+## 0.10.0 - 2026-12-15
+
+### Added
+
+- The SSH broker connects to Cisco SD-WAN controllers and vEdge routers (`os: viptela`) and to the Cisco ISE admin CLI (`os: ise`).
+- `gather_state` can return devices it couldn't read under `errors` (device name to message). Each is reported as ERRORED, so learning no longer reports "passed" when a device was unreadable, while the other devices are still learned and compared. Errored devices are no longer reported as not applicable.
+
+### Fixed
+
+- `parse_duration_seconds` returns `None` instead of `0` for a duration it can't parse, and `apply_operator` fails any comparison with `None` on either side. Before, an unreadable uptime passed `lt` and `lte`, and passed `gte` when both values were unreadable. `Observation.value` is now `int | None`. ([#292](https://github.com/ChartinoLabs/Huginn/pull/292))
+- Learning reports passed, with "Learned parameters saved successfully", when it saved parameters for some devices and others had no data. Before, it reported not_applicable whenever every other result was not applicable, as if nothing had been learned.
+
+
 ## 0.9.0 - 2026-12-14
 
 ### Added

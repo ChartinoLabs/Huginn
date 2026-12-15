@@ -1,1 +1,0 @@
-`parse_duration_seconds` returns `None` instead of `0` for a duration it can't parse, and `apply_operator` fails any comparison with `None` on either side. Before, an unreadable uptime passed `lt` and `lte`, and passed `gte` when both values were unreadable. `Observation.value` is now `int | None`.
