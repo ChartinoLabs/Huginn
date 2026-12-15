@@ -137,6 +137,7 @@ def test_learning_mode_never_reports_lost_applicability(staged: Path) -> None:
 
     assert result.exit_code == 0
     test_case = first_test_case(load_report(staged))
-    assert test_case["status"] == "not_applicable"
+    # leaf-01 is still learned, so the case passes with leaf-02 not applicable.
+    assert test_case["status"] == "passed"
     assert "leaf-02" in test_case["not_applicable_devices"]
     assert _latest_run_json(staged)["summary"]["lost_applicability"] == 0
