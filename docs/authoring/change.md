@@ -260,11 +260,12 @@ class ChangeClearBgpPeer(LearningTestCase[ClearBgpPeerParameters]):
                     )
                     continue
 
+                post_seconds = parse_duration_seconds(post_duration)
+                pre_seconds = parse_duration_seconds(pre_duration)
                 if (
-                    pre_duration
-                    and post_duration
-                    and parse_duration_seconds(post_duration)
-                    < parse_duration_seconds(pre_duration)
+                    post_seconds is not None
+                    and pre_seconds is not None
+                    and post_seconds < pre_seconds
                 ):
                     context.results.add_result(
                         ResultStatus.PASSED,

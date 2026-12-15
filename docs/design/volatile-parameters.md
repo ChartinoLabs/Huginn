@@ -237,7 +237,8 @@ day count can be preceded by a year count (`"1 year, 3 days, 2:38:49"`). In the
 `"N days, HH:MM"` form (`"154 days, 19:16"`), the two-field clock is
 hours and minutes. ISO 8601 durations (`"P1DT2H3M4S"`) work too. Years count
 as 365 days, ISO 8601 months as 30. Strings it cannot parse in
-full, such as `"never"`, return `0`.
+full, such as `"never"`, return `None`, and `apply_operator` fails any
+comparison with `None` on either side.
 
 The `"any"` operator is useful at phase boundaries where the impact on
 individual series is heterogeneous - for example, an OSPF restart

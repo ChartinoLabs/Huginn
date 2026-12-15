@@ -79,19 +79,23 @@ class Observation:
 
     ``extra`` carries any job-specific metadata that should be written to
     the observation record alongside the framework-supplied fields.
+
+    ``value`` is ``None`` when it couldn't be read, such as an unparseable
+    duration. :func:`apply_operator` then fails the comparison.
     """
 
     device: str
     series_key: str
-    value: int
+    value: int | None
     raw: str
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-def apply_operator(operator: str, current: int, prior: int) -> bool:
+def apply_operator(operator: str, current: int | None, prior: int | None) -> bool:
     """Return whether ``current`` satisfies ``operator`` relative to ``prior``.
 
-    Supported operators: ``"gte"``, ``"gt"``, ``"lt"``, ``"lte"``.
+    Supported operators: ``"gte"``, ``"gt"``, ``"lt"``, ``"lte"``. A
+    ``None`` on either side, such as an unparseable duration, fails.
 
     This is a convenience helper for jobs that want to use a simple
     operator-based comparison scheme. The framework itself does not
@@ -103,6 +107,8 @@ def apply_operator(operator: str, current: int, prior: int) -> bool:
     if operator not in _SUPPORTED_OPERATORS:
         msg = f"Unsupported comparison operator: {operator}"
         raise ValueError(msg)
+    if current is None or prior is None:
+        return False
     if operator == "gte":
         return current >= prior
     if operator == "gt":
@@ -523,12 +529,14 @@ _COMPACT_DURATION_RE = re.compile(
 )
 
 
-def _parse_compact_duration(duration: str) -> int:
-    """Parse a compact duration, returning ``0`` unless the whole string matches."""
+def _parse_compact_duration(duration: str) -> int | None:
+    """Parse a compact duration, or return ``None`` unless the whole string matches."""
     match = _COMPACT_DURATION_RE.fullmatch(duration.strip())
     if match is None:
-        return 0
+        return None
     parts = match.groupdict()
+    if not any(parts.values()):
+        return None  # Every part is optional, so the empty string matches.
     total = sum(
         int(parts[unit]) * seconds
         for unit, seconds in _DURATION_UNIT_SECONDS.items()
@@ -554,14 +562,14 @@ _VERBOSE_DAY_CLOCK_RE = re.compile(
 )
 
 
-def _parse_day_clock_duration(duration: str) -> int:
-    """Parse days plus a clock, returning ``0`` unless the whole string matches."""
+def _parse_day_clock_duration(duration: str) -> int | None:
+    """Parse days plus a clock, or return ``None`` unless the whole string matches."""
     stripped = duration.strip()
     match = _DAY_CLOCK_DURATION_RE.fullmatch(stripped)
     if match is None:
         match = _VERBOSE_DAY_CLOCK_RE.fullmatch(stripped)
     if match is None:
-        return 0
+        return None
     parts = match.groupdict()
     return (
         int(parts.get("y") or 0) * _DURATION_UNIT_SECONDS["y"]
@@ -579,11 +587,11 @@ _ISO_DURATION_RE = re.compile(
 )
 
 
-def _parse_iso_duration(duration: str) -> int:
-    """Parse an ISO 8601 duration, returning ``0`` unless the whole string matches."""
+def _parse_iso_duration(duration: str) -> int | None:
+    """Parse an ISO 8601 duration, or return ``None`` unless the whole string matches."""
     match = _ISO_DURATION_RE.fullmatch(duration.strip())
     if match is None:
-        return 0
+        return None
     parts = {unit: int(count or 0) for unit, count in match.groupdict().items()}
     # A month has no fixed length. 30 days keeps P1M below P31D and P12M below P1Y.
     total = parts.pop("mo") * 30 * _DURATION_UNIT_SECONDS["d"]
@@ -592,7 +600,7 @@ def _parse_iso_duration(duration: str) -> int:
     )
 
 
-def parse_duration_seconds(duration: str) -> int:
+def parse_duration_seconds(duration: str) -> int | None:
     """Parse a Cisco-style duration string to total seconds.
 
     Handles both verbose and compact forms emitted across different IOS
@@ -615,18 +623,18 @@ def parse_duration_seconds(duration: str) -> int:
     string must match the grammar in full, so trailing or unknown content is
     never partially parsed.
 
-    Unknown formats return ``0`` rather than raising, consistent with how
-    the function is typically used for monotonic comparison values where
-    a missing value should simply fail the ``gt``/``gte`` check.
+    Unknown formats return ``None`` rather than raising. Don't treat it as
+    ``0``: ``0`` passes ``lt`` and ``lte``, and ``0 >= 0`` passes ``gte``, so
+    unreadable data would pass a check. :func:`apply_operator` fails any
+    comparison involving ``None``.
     """
-    total = _parse_day_clock_duration(duration) or _parse_iso_duration(duration)
-    if total:
-        return total
-    for count_s, unit in re.findall(
-        r"(\d+)\s+(year|week|day|hour|minute|second)s?",
-        duration,
-    ):
-        total += int(count_s) * _DURATION_UNIT_SECONDS[unit[0]]
-    if total:
-        return total
+    for parse in (_parse_day_clock_duration, _parse_iso_duration):
+        total = parse(duration)
+        if total is not None:
+            return total
+    verbose = re.findall(r"(\d+)\s+(year|week|day|hour|minute|second)s?", duration)
+    if verbose:
+        return sum(
+            int(count) * _DURATION_UNIT_SECONDS[unit[0]] for count, unit in verbose
+        )
     return _parse_compact_duration(duration)
