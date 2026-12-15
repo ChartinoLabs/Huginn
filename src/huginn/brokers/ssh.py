@@ -28,6 +28,7 @@ from huginn.brokers._netmiko_errors import (
     translate_netmiko_open_error,
 )
 from huginn.brokers._ssh_platform import (
+    COMMAND_SUFFIX,
     OS_TO_NETMIKO_DEVICE_TYPE,
     OS_TO_SCRAPLI_PLATFORM,
     SCRAPLI_ON_OPEN,
@@ -508,6 +509,10 @@ class SSHBroker:
         """
         if handle.device_name not in self._connections:
             raise NotConnectedError(f"Not connected to {handle.device_name}")
+
+        suffix = COMMAND_SUFFIX.get(self._configs[handle.device_name].os or "")
+        if suffix and not command.endswith(suffix):
+            command += suffix
 
         backend = self._backends.get(handle.device_name, "scrapli")
         if backend == "netmiko":
