@@ -2368,7 +2368,8 @@ day count can be preceded by a year count (<code>"1 year, 3 days, 2:38:49"</code
 <code>"N days, HH:MM"</code> form (<code>"154 days, 19:16"</code>), the two-field clock is
 hours and minutes. ISO 8601 durations (<code>"P1DT2H3M4S"</code>) work too. Years count
 as 365 days, ISO 8601 months as 30. Strings it cannot parse in
-full, such as <code>"never"</code>, return <code>0</code>.</p>
+full, such as <code>"never"</code>, return <code>None</code>, and <code>apply_operator</code> fails any
+comparison with <code>None</code> on either side.</p>
 <p>The <code>"any"</code> operator is useful at phase boundaries where the impact on
 individual series is heterogeneous - for example, an OSPF restart
 resets BGP sessions involving the restarted device but leaves other
