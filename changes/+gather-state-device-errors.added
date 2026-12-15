@@ -1,1 +1,0 @@
-`gather_state` can return devices it couldn't read under `errors` (device name to message). Each is reported as ERRORED, so learning no longer reports "passed" when a device was unreadable, while the other devices are still learned and compared. Errored devices are no longer reported as not applicable.

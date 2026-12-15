@@ -1,1 +1,0 @@
-Learning reports passed, with "Learned parameters saved successfully", when it saved parameters for some devices and others had no data. Before, it reported not_applicable whenever every other result was not applicable, as if nothing had been learned.
