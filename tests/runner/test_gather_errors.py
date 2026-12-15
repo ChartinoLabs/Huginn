@@ -40,7 +40,15 @@ class _Partial(LearningTestCase):
 def _run(mode: str) -> Result:
     return CliRunner().invoke(
         app,
-        ["run", "--mode", mode, "--testbed", "testbed.yaml", "--plan", "test_plan.yaml"],
+        [
+            "run",
+            "--mode",
+            mode,
+            "--testbed",
+            "testbed.yaml",
+            "--plan",
+            "test_plan.yaml",
+        ],
         catch_exceptions=False,
     )
 
