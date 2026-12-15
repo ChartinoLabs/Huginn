@@ -92,16 +92,19 @@ class LearningTestCase(TestCase, Generic[ParametersT], ABC):
         context.targets = supported_targets
         current_state = await self.gather_state(context)
 
-        dropped = self._capture_gather_state_na(
-            current_state,
-            supported_targets,
-            context,
-        )
-        context.targets = [t for t in context.targets if t.name not in dropped]
-
         derive_status = getattr(context.results, "derive_status", None)
         if callable(derive_status) and derive_status() == ResultStatus.ERRORED:
             return
+
+        errors = self._record_device_errors(current_state, context)
+        dropped = self._capture_gather_state_na(
+            current_state,
+            [t for t in supported_targets if t.name not in errors],
+            context,
+        )
+        context.targets = [
+            t for t in context.targets if t.name not in dropped and t.name not in errors
+        ]
 
         if context.mode == ExecutionMode.LEARNING:
             payload: Mapping[str, object] = current_state
@@ -259,6 +262,23 @@ class LearningTestCase(TestCase, Generic[ParametersT], ABC):
         if not isinstance(devices, Mapping):
             return set()
         return {str(name) for name in cast(Mapping[object, object], devices)}
+
+    @staticmethod
+    def _record_device_errors(current_state: object, context: Context) -> set[str]:
+        """Report the devices gather_state couldn't read, and drop the key.
+
+        A job returns them as ``errors``, a mapping of device name to message.
+        Each is ERRORED, so the run doesn't pass, while the other devices are
+        still learned or compared. They are neither saved nor not applicable.
+        """
+        if not isinstance(current_state, dict):
+            return set()
+        errors = cast(dict[str, Any], current_state).pop("errors", None)
+        if not isinstance(errors, Mapping):
+            return set()
+        for name, message in cast(Mapping[object, object], errors).items():
+            context.results.add_result(ResultStatus.ERRORED, f"{name}: {message}")
+        return {str(name) for name in cast(Mapping[object, object], errors)}
 
     @staticmethod
     def _capture_gather_state_na(

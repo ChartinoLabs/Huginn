@@ -265,6 +265,20 @@ The job does not need to change `context.targets` itself. Older jobs that also s
 
 Start the `NOT_APPLICABLE` message with the device name, as `NO_DATA_REASON` does. The framework records each omitted device's reason in the run results, which [Pruning Non-Applicable Tests](../reference/prune.md) reads. It takes the reason from the text after the device name, and falls back to the generic "No applicable data for this test" when the message does not start with the device name.
 
+#### Handling devices you can't read
+
+When one device's output can't be parsed, report it without stopping the others: leave it out of `devices` and return it under `errors`, a mapping of device name to message.
+
+```python
+except muninn.ParseError as error:
+    errors[device.name] = str(error)
+    continue
+...
+return {"devices": devices, "errors": errors}
+```
+
+The framework records each one as `ERRORED`, so the run doesn't pass, and still learns or compares every other device. An errored device isn't saved in the learned parameters, isn't `NOT_APPLICABLE`, and isn't passed to `compare_state`. Don't call `add_result(ResultStatus.ERRORED, ...)` for a single device in `gather_state`: an `ERRORED` result there stops the whole test, as it does for an error that isn't tied to one device.
+
 ### `compare_state`
 
 For each target, in this order:
