@@ -305,6 +305,7 @@ class SSHBroker:
         """Connect via Scrapli (asyncssh)."""
         if (
             AsyncScrapli is None
+            or AsyncGenericDriver is None
             or build_auth_kwargs is None
             or translate_open_error is None
         ):
