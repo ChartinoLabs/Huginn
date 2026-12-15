@@ -19,6 +19,17 @@ OS_TO_SCRAPLI_PLATFORM: dict[str, str] = {
     "iosxr": "cisco_iosxr",
     "eos": "arista_eos",
     "junos": "juniper_junos",
+    # SD-WAN controllers and vEdge routers (Viptela OS). Scrapli has no core
+    # Viptela platform, so they use the generic driver and SCRAPLI_ON_OPEN.
+    "viptela": "generic",
+    # The ISE admin CLI is IOS-like and accepts "terminal length 0".
+    "ise": "cisco_iosxe",
+}
+
+# Commands the scrapli generic driver sends after login, keyed by OS. Core
+# platforms turn off paging themselves.
+SCRAPLI_ON_OPEN: dict[str, str] = {
+    "viptela": "paginate false",
 }
 
 # Mapping from testbed OS identifiers to Netmiko device_type strings.
@@ -34,6 +45,8 @@ OS_TO_NETMIKO_DEVICE_TYPE: dict[str, str] = {
     "iosxr": "cisco_xr",
     "eos": "arista_eos",
     "junos": "juniper",
+    "viptela": "cisco_viptela",
+    "ise": "cisco_ios",
 }
 
 

@@ -76,3 +76,11 @@ class TestNetmikoDeviceTypeMapping:
     def test_iosxr_maps_to_cisco_xr(self) -> None:
         """Iosxr maps to cisco_xr."""
         assert get_netmiko_device_type("iosxr") == "cisco_xr"
+
+    def test_viptela_maps_to_cisco_viptela(self) -> None:
+        """Viptela maps to Netmiko's cisco_viptela."""
+        assert get_netmiko_device_type("viptela") == "cisco_viptela"
+
+    def test_ise_maps_to_cisco_ios(self) -> None:
+        """ISE maps to cisco_ios."""
+        assert get_netmiko_device_type("ise") == "cisco_ios"

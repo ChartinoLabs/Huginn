@@ -677,17 +677,19 @@ Expansion applies only to testbed files loaded with `--testbed`, or through the 
 
 The loader accepts any non-empty string for `os`. The SSH and NETCONF brokers check it when they connect, and fail with `Unsupported OS` for any value they do not know. The SSH broker also maps it to a scrapli platform. The NETCONF broker only validates it:
 
-| Identifier | Platform      | SSH | NETCONF |
-| ---------- | ------------- | --- | ------- |
-| `ios`      | Cisco IOS     | Yes | Yes     |
-| `iosxe`    | Cisco IOS-XE  | Yes | Yes     |
-| `nxos`     | Cisco NX-OS   | Yes | Yes     |
-| `aci`      | Cisco ACI     | Yes | No      |
-| `iosxr`    | Cisco IOS-XR  | Yes | Yes     |
-| `eos`      | Arista EOS    | Yes | No      |
-| `junos`    | Juniper Junos | Yes | Yes     |
+| Identifier | Platform                  | SSH | NETCONF |
+| ---------- | ------------------------- | --- | ------- |
+| `ios`      | Cisco IOS                 | Yes | Yes     |
+| `iosxe`    | Cisco IOS-XE              | Yes | Yes     |
+| `nxos`     | Cisco NX-OS               | Yes | Yes     |
+| `aci`      | Cisco ACI                 | Yes | No      |
+| `iosxr`    | Cisco IOS-XR              | Yes | Yes     |
+| `eos`      | Arista EOS                | Yes | No      |
+| `junos`    | Juniper Junos             | Yes | Yes     |
+| `viptela`  | Cisco SD-WAN (Viptela OS) | Yes | No      |
+| `ise`      | Cisco ISE                 | Yes | No      |
 
-For SSH, `ios` and `iosxe` both map to scrapli's `cisco_iosxe` platform, and `nxos` and `aci` both map to `cisco_nxos`. ACI leaf and spine switches run an NX-OS-derived OS, so their SSH CLI behaves like NX-OS. The HTTP broker uses only `apic`, to log in to the APIC, so any other device reached only over HTTP can use any identifier.
+For SSH, `ios` and `iosxe` both map to scrapli's `cisco_iosxe` platform, and `nxos` and `aci` both map to `cisco_nxos`. ACI leaf and spine switches run an NX-OS-derived OS, so their SSH CLI behaves like NX-OS. `viptela` covers SD-WAN Manager, Controller and Validator and vEdge routers: scrapli drives them with its generic driver and sends `paginate false` after login, and Netmiko uses `cisco_viptela`. Describe Catalyst SD-WAN routers (cEdge) as `iosxe`. `ise` is the ISE admin CLI, driven as IOS-XE by scrapli and as `cisco_ios` by Netmiko. An ISE node can have both an SSH and an HTTP connection. The HTTP broker uses only `apic`, to log in to the APIC, so any other device reached only over HTTP can use any identifier.
 
 The `os` value is also used for OS-based test targeting (`target.os` in the test plan) and is available to tests as `device.os`. It does not set any connection parameter defaults.
 

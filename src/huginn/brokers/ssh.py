@@ -30,6 +30,7 @@ from huginn.brokers._netmiko_errors import (
 from huginn.brokers._ssh_platform import (
     OS_TO_NETMIKO_DEVICE_TYPE,
     OS_TO_SCRAPLI_PLATFORM,
+    SCRAPLI_ON_OPEN,
     get_netmiko_device_type,
     get_scrapli_platform,
 )
@@ -60,12 +61,14 @@ PROTOCOL_VERSION = 1
 # ---------------------------------------------------------------------------
 try:
     from scrapli import AsyncScrapli  # type: ignore[import-untyped]
+    from scrapli.driver import AsyncGenericDriver  # type: ignore[import-untyped]
     from scrapli.driver.network import AsyncNetworkDriver  # type: ignore[import-untyped]
     from scrapli.exceptions import ScrapliConnectionNotOpened, ScrapliTimeout  # type: ignore[import-untyped]
 
     _SCRAPLI_AVAILABLE = True
 except ImportError:
     AsyncScrapli = None  # type: ignore[assignment]
+    AsyncGenericDriver = None  # type: ignore[assignment]
     AsyncNetworkDriver = None  # type: ignore[assignment]
     ScrapliConnectionNotOpened = Exception  # type: ignore[assignment]
     ScrapliTimeout = Exception  # type: ignore[assignment]
@@ -302,6 +305,7 @@ class SSHBroker:
         """Connect via Scrapli (asyncssh)."""
         if (
             AsyncScrapli is None
+            or AsyncGenericDriver is None
             or build_auth_kwargs is None
             or translate_open_error is None
         ):
@@ -312,9 +316,20 @@ class SSHBroker:
         driver_kwargs: dict[str, Any] = {
             "host": config.host,
             "port": config.port,
-            "platform": platform,
             "transport": "asyncssh",
         }
+        # AsyncScrapli's factory has no "generic" platform, so build that
+        # driver directly.
+        driver_class = AsyncGenericDriver if platform == "generic" else AsyncScrapli
+        if driver_class is AsyncScrapli:
+            driver_kwargs["platform"] = platform
+        on_open_command = SCRAPLI_ON_OPEN.get(config.os or "")
+        if on_open_command:
+
+            async def on_open(conn: Any) -> None:  # noqa: ANN401
+                await conn.send_command(on_open_command)
+
+            driver_kwargs["on_open"] = on_open
 
         # Filter out ssh_transport itself so it does not leak to the driver.
         filtered_options = {
@@ -322,7 +337,7 @@ class SSHBroker:
         }
         driver_kwargs.update(build_auth_kwargs(config.credentials, filtered_options))
 
-        driver = AsyncScrapli(**driver_kwargs)
+        driver = driver_class(**driver_kwargs)
 
         try:
             await driver.open()
