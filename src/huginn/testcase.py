@@ -112,7 +112,9 @@ class LearningTestCase(TestCase, Generic[ParametersT], ABC):
                 callable(derive_status)
                 and derive_status() == ResultStatus.NOT_APPLICABLE
             )
-            if not all_not_applicable:
+            # A device without data is N/A, but the ones learned still count.
+            devices = cast(Mapping[str, object], current_state).get("devices")
+            if (isinstance(devices, Mapping) and devices) or not all_not_applicable:
                 context.results.add_result(
                     ResultStatus.PASSED,
                     "Learned parameters saved successfully",

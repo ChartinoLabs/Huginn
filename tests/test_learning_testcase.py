@@ -575,6 +575,7 @@ async def test_gather_state_na_learning_mode_unchanged() -> None:
     assert parameters.load_calls == 0
     assert _statuses(results) == [
         ("not_applicable", "leaf-02: 'show example' returned no data"),
+        ("passed", "Learned parameters saved successfully"),
     ]
     assert results.not_applicable_devices == {
         "leaf-02": "'show example' returned no data"
