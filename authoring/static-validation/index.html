@@ -921,6 +921,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#handling-devices-you-cant-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Handling devices you can't read
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1956,6 +1967,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#handling-devices-you-cant-read" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Handling devices you can't read
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2344,6 +2366,15 @@
 </ul>
 <p>The job does not need to change <code>context.targets</code> itself. Older jobs that also set <code>context.targets</code> to the remaining devices keep working: removing a device that is already gone changes nothing.</p>
 <p>Start the <code>NOT_APPLICABLE</code> message with the device name, as <code>NO_DATA_REASON</code> does. The framework records each omitted device's reason in the run results, which <a href="../../reference/prune/">Pruning Non-Applicable Tests</a> reads. It takes the reason from the text after the device name, and falls back to the generic "No applicable data for this test" when the message does not start with the device name.</p>
+<h4 id="handling-devices-you-cant-read">Handling devices you can't read<a class="headerlink" href="#handling-devices-you-cant-read" title="Permanent link">&para;</a></h4>
+<p>When one device's output can't be parsed, report it without stopping the others: leave it out of <code>devices</code> and return it under <code>errors</code>, a mapping of device name to message.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">except</span> <span class="n">muninn</span><span class="o">.</span><span class="n">ParseError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">errors</span><span class="p">[</span><span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="k">continue</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="o">...</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="k">return</span> <span class="p">{</span><span class="s2">"devices"</span><span class="p">:</span> <span class="n">devices</span><span class="p">,</span> <span class="s2">"errors"</span><span class="p">:</span> <span class="n">errors</span><span class="p">}</span>
+</code></pre></div>
+<p>The framework records each one as <code>ERRORED</code>, so the run doesn't pass, and still learns or compares every other device. An errored device isn't saved in the learned parameters, isn't <code>NOT_APPLICABLE</code>, and isn't passed to <code>compare_state</code>. Don't call <code>add_result(ResultStatus.ERRORED, ...)</code> for a single device in <code>gather_state</code>: an <code>ERRORED</code> result there stops the whole test, as it does for an error that isn't tied to one device.</p>
 <h3 id="compare_state"><code>compare_state</code><a class="headerlink" href="#compare_state" title="Permanent link">&para;</a></h3>
 <p>For each target, in this order:</p>
 <ol>
@@ -2355,8 +2386,8 @@
 <p>For scalar (single-value-per-device) jobs, skip the <code>has_failures</code> accumulator - emit <code>FAILED</code> or <code>PASSED</code> directly.</p>
 <h3 id="checking-new-entries">Checking new entries<a class="headerlink" href="#checking-new-entries" title="Permanent link">&para;</a></h3>
 <p>For a static job that compares named entries, declare <code>supports_fail_on_new = True</code> on the class. The default is <code>False</code>. In <code>compare_state</code>, once both mappings are available, call the helper once per device with the names present only in the current data.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">added</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">current_values</span><span class="o">.</span><span class="n">keys</span><span class="p">()</span> <span class="o">-</span> <span class="n">expected_values</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="bp">self</span><span class="o">.</span><span class="n">report_new_entries</span><span class="p">(</span><span class="n">context</span><span class="p">,</span> <span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">added</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">added</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">current_values</span><span class="o">.</span><span class="n">keys</span><span class="p">()</span> <span class="o">-</span> <span class="n">expected_values</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="bp">self</span><span class="o">.</span><span class="n">report_new_entries</span><span class="p">(</span><span class="n">context</span><span class="p">,</span> <span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">added</span><span class="p">)</span>
 </code></pre></div>
 <p>An empty list produces no check. With <code>context.fail_on_new</code> enabled, the helper records a failure for each name. Otherwise it records one <code>INFO</code> check with the total and up to five names, leaving the test status unchanged. Continue checking learned entries. If your job emits a per-device success message, include strict additions in its failure flag as in the example above.</p>
 <p>Keep returning <code>{"devices": ...}</code> and omit devices with no data. For jobs that opt in, Huginn saves the names of those checked devices separately under <code>devices_without_data</code>. Devices that failed command support are excluded. The framework removes this key before rendering metadata and passing the baseline to <code>compare_state</code>. It handles previously empty devices that now have entries and removes them from both <code>context.targets</code> and the current device mapping before comparison. Keep your missing-baseline check for unknown devices.</p>
@@ -2364,40 +2395,40 @@
 <h2 id="variations-by-parameter-cardinality">Variations by parameter cardinality<a class="headerlink" href="#variations-by-parameter-cardinality" title="Permanent link">&para;</a></h2>
 <p>The reference example above uses the <strong>single-keyed dict</strong> shape. The other shapes follow the same skeleton with mechanical changes:</p>
 <h3 id="scalar">Scalar<a class="headerlink" href="#scalar" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">IosVersionDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">value</span><span class="p">:</span> <span class="nb">str</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">IosVersionParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="n">devices</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">IosVersionDeviceParameters</span><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">IosVersionDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="n">value</span><span class="p">:</span> <span class="nb">str</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">IosVersionParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">devices</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">IosVersionDeviceParameters</span><span class="p">]</span>
 </code></pre></div>
 <p><code>compare_state</code> does a single equality check per device and emits one result.</p>
 <h3 id="double-keyed-dict">Double-keyed dict<a class="headerlink" href="#double-keyed-dict" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">LldpCapabilitiesDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="n">capabilities</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span>  <span class="c1"># interface -&gt; neighbor -&gt; value</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">LldpCapabilitiesParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">devices</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">LldpCapabilitiesDeviceParameters</span><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">LldpCapabilitiesDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">capabilities</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span>  <span class="c1"># interface -&gt; neighbor -&gt; value</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">LldpCapabilitiesParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="n">devices</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">LldpCapabilitiesDeviceParameters</span><span class="p">]</span>
 </code></pre></div>
 <p><code>compare_state</code> walks two nested loops and uses the <code>has_failures</code> accumulator.</p>
 <h3 id="existence-dict-membership">Existence dict (membership)<a class="headerlink" href="#existence-dict-membership" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">RouteExistenceDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">prefixes</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span>  <span class="c1"># prefix -&gt; "__exists__"</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">RouteExistenceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="n">devices</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">RouteExistenceDeviceParameters</span><span class="p">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">RouteExistenceDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="n">prefixes</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span>  <span class="c1"># prefix -&gt; "__exists__"</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="k">class</span><span class="w"> </span><span class="nc">RouteExistenceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>    <span class="n">devices</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">RouteExistenceDeviceParameters</span><span class="p">]</span>
 </code></pre></div>
 <p>In <code>gather_state</code>, store each observed key with the sentinel value <code>"__exists__"</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">prefixes</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="k">for</span> <span class="n">prefix</span> <span class="ow">in</span> <span class="n">parsed</span><span class="p">[</span><span class="s2">"routes"</span><span class="p">]:</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="n">prefixes</span><span class="p">[</span><span class="n">prefix</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"__exists__"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">prefixes</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="k">for</span> <span class="n">prefix</span> <span class="ow">in</span> <span class="n">parsed</span><span class="p">[</span><span class="s2">"routes"</span><span class="p">]:</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">prefixes</span><span class="p">[</span><span class="n">prefix</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"__exists__"</span>
 </code></pre></div>
 <p><code>compare_state</code> checks dict membership: each learned key must appear in the current observation. The sentinel value is not compared - its purpose is to unambiguously signal that the parameter represents an existence check, not a value check. This avoids confusion with empty values that might result from a parser or job bug.</p>
 <p>For double-keyed existence checks (e.g., OSPF neighbor adjacencies keyed by interface and neighbor ID), use nested dicts with <code>"__exists__"</code> at the leaf:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">OspfNeighborExistenceDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="n">adjacencies</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span>  <span class="c1"># interface -&gt; neighbor_id -&gt; "__exists__"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">OspfNeighborExistenceDeviceParameters</span><span class="p">(</span><span class="n">TypedDict</span><span class="p">):</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="n">adjacencies</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span>  <span class="c1"># interface -&gt; neighbor_id -&gt; "__exists__"</span>
 </code></pre></div>
 <h2 id="common-pitfalls">Common pitfalls<a class="headerlink" href="#common-pitfalls" title="Permanent link">&para;</a></h2>
 <ul>
