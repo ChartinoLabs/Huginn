@@ -427,6 +427,30 @@ class TestExecute:
             assert result.elapsed_ms >= 0
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("command", ["show disks", "show disks | nomore"])
+    async def test_execute_ise_turns_off_paging(
+        self, broker: SSHBroker, command: str
+    ) -> None:
+        """ISE pages despite terminal length 0, so | nomore is added once."""
+        config = ConnectionConfig(
+            device_name="ise-1",
+            host="192.0.2.31",
+            port=22,
+            os="ise",
+            credentials={"username": "admin", "password": "secret"},
+            options={},
+        )
+        with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.send_command.return_value = MagicMock(result="ok")
+            mock_driver_class.return_value = mock_driver
+
+            handle = await broker.connect(config)
+            await broker.execute(handle, command)
+
+            mock_driver.send_command.assert_awaited_once_with("show disks | nomore")
+
+    @pytest.mark.asyncio
     async def test_execute_not_connected(
         self, broker: SSHBroker, connection_handle: ConnectionHandle
     ) -> None:

@@ -26,6 +26,12 @@ OS_TO_SCRAPLI_PLATFORM: dict[str, str] = {
     "ise": "cisco_iosxe",
 }
 
+# Appended to every command sent to these OSes, to turn off paging.
+COMMAND_SUFFIX: dict[str, str] = {
+    # The ISE CLI accepts "terminal length 0" but still pages some commands.
+    "ise": " | nomore",
+}
+
 # Commands the scrapli generic driver sends after login, keyed by OS. Core
 # platforms turn off paging themselves.
 SCRAPLI_ON_OPEN: dict[str, str] = {
