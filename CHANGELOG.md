@@ -4,6 +4,12 @@ All notable changes to Huginn are documented in this file.
 
 <!-- towncrier release notes start -->
 
+## 0.10.1 - 2026-12-16
+
+### Fixed
+
+- The SSH broker adds `| nomore` to commands sent to `os: ise`, because the ISE CLI still pages some output after `terminal length 0`.
+
 ## 0.10.0 - 2026-12-15
 
 ### Added
@@ -16,7 +22,6 @@ All notable changes to Huginn are documented in this file.
 - `parse_duration_seconds` returns `None` instead of `0` for a duration it can't parse, and `apply_operator` fails any comparison with `None` on either side. Before, an unreadable uptime passed `lt` and `lte`, and passed `gte` when both values were unreadable. `Observation.value` is now `int | None`. ([#292](https://github.com/ChartinoLabs/Huginn/pull/292))
 - Learning reports passed, with "Learned parameters saved successfully", when it saved parameters for some devices and others had no data. Before, it reported not_applicable whenever every other result was not applicable, as if nothing had been learned.
 
-
 ## 0.9.0 - 2026-12-14
 
 ### Added
@@ -28,7 +33,6 @@ All notable changes to Huginn are documented in this file.
 ### Fixed
 
 - Reports now include the commands a test case recorded before it errored. Previously the output that caused the error was lost.
-
 
 ## 0.8.0 - 2026-12-13
 
@@ -53,13 +57,11 @@ All notable changes to Huginn are documented in this file.
 - Added `RELEASING.md`, which describes how to cut a release.
 - Updated the development and docs dependencies (ruff 0.17.6, ty 0.0.107, pre-commit 4.7.0, pytest-asyncio 1.5.0, mdformat 1.0.0 with mdformat-gfm in place of mdformat-tables, mkdocs-material 9.8.2), the locked runtime dependencies (typer 0.29.2, markdown 3.11.3), the ruff pre-commit hook, and the GitHub Actions (setup-uv v10.4.0, setup-python v7). scrapli stays capped below 2026.10.
 
-
 ## 0.7.0 - 2026-11-18
 
 ### Added
 
 - The SSH broker now connects to devices with `os: aci` (ACI leaf and spine switches) using scrapli's `cisco_nxos` platform, so ACI switch jobs can run against switches declared as `os: aci`. ([#357](https://github.com/ChartinoLabs/Huginn/pull/357))
-
 
 ## 0.6.0 - 2026-11-17
 
@@ -85,7 +87,6 @@ All notable changes to Huginn are documented in this file.
 - `LearningTestCase` now drops the devices that `gather_state` left out of `devices` from `context.targets` before `compare_state`, so jobs no longer have to do it themselves to avoid "missing learned baseline" failures. In testing mode, such a device that the learned parameters contain is reported as `LOST_APPLICABILITY`. ([#351](https://github.com/ChartinoLabs/Huginn/pull/351))
 - The SSH and NETCONF brokers no longer offer the default SSH keys in `~/.ssh` when a credential has no `private_key`, which added a full server round trip (about 2 s on IOS-XE) per key to every login. A testbed that relied on default keys without a password must now set `private_key` on the credential or `use_default_keys: true` on the connection. ([#353](https://github.com/ChartinoLabs/Huginn/pull/353))
 
-
 ## 0.5.0 - 2026-10-29
 
 ### Added
@@ -101,13 +102,11 @@ All notable changes to Huginn are documented in this file.
 - When devices fail to connect at the start of a run, the error now lists every device that failed, not only the first, and names each one with its connection, host and port. A connection that times out is reported as a timeout instead of an authentication failure, and asyncssh errors such as `Connection lost` are reported as connection failures that name the host. ([#315](https://github.com/ChartinoLabs/Huginn/pull/315))
 - Connection options nested under an `options:` mapping in a testbed are now flattened into the broker options, and broker connection failures name the device and connection instead of surfacing a bare scrapli error. ([#316](https://github.com/ChartinoLabs/Huginn/pull/316))
 
-
 ## 0.4.1 - 2026-10-25
 
 ### Fixed
 
 - Fixed job loading growing memory quadratically with the number of jobs: job-class discovery no longer calls `issubclass()` against the `TestCase` ABC, whose negative cache held about 240 MB for an 800-job test plan. ([#311](https://github.com/ChartinoLabs/Huginn/pull/311))
-
 
 ## 0.4.0 - 2026-10-25
 
@@ -125,7 +124,6 @@ All notable changes to Huginn are documented in this file.
 ### Internal
 
 - Moved the YAML writing used by `huginn inject` into a shared `huginn.plan_writer` module, also used by `huginn import`. ([#302](https://github.com/ChartinoLabs/Huginn/pull/302))
-
 
 ## 0.3.0 - 2026-09-29
 
@@ -198,7 +196,6 @@ All notable changes to Huginn are documented in this file.
 - Run the lowest-dependency and per-version CI jobs on their matrix Python instead of the `.python-version` interpreter.
 - Run the release workflow's pre-publish tests on Python 3.10 as well, matching the supported versions.
 
-
 ## 0.2.0 - 2026-06-17
 
 ### Added
@@ -208,7 +205,6 @@ All notable changes to Huginn are documented in this file.
 ### Internal
 
 - Relax mainline dependency version floors to true minimums, pin dev dependencies to exact versions, and add CI job to test lowest dependency bounds. ([#143](https://github.com/ChartinoLabs/Huginn/pull/143))
-
 
 ## 0.1.0 - 2026-06-15
 
