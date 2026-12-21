@@ -15,10 +15,11 @@ This document describes the design for Huginn's unified output and logging syste
 | `RichHandler` (conditional on `--show-logs`)                                  | Implemented                          |
 | CLI flags: `--debug`, `--log-level`, `--show-logs`, `--log-file`              | Implemented                          |
 | Dependency injection via `Context` (not a singleton)                          | Implemented                          |
-| Progress bars via `Output.progress()`                                         | Not yet implemented                  |
-| `Output.result()` for structured result display                               | Not yet implemented                  |
-| Rich `Live`/`Layout` for combined progress + log panel                        | Not yet implemented                  |
-| `--no-color` CLI flag                                                         | Not yet implemented                  |
+| Progress bars via `Output.progress()`                                         | Implemented                          |
+| `Output.result()` for structured result display                               | Implemented                          |
+| Rich `Live`/`Layout` for combined progress + log panel                        | Implemented                          |
+| `--no-color` CLI flag and `NO_COLOR` support                                  | Implemented                          |
+| `--verbose` flag and `--legacy-output` compatibility mode                     | Implemented                          |
 
 ## Overview
 
@@ -45,9 +46,9 @@ These are parallel streams, not the same thing at different verbosity levels. Th
 Console output uses Rich for aesthetically pleasing display including:
 
 - Colored status messages (green for success, yellow for warnings, red for errors)
-- Progress bars for device connections and test execution (not yet implemented)
-- Status spinners for long-running operations (not yet implemented)
-- Formatted tables for results summaries (not yet implemented)
+- Stacked progress bars for device connections and run/phase test execution
+- Formatted tables and callouts for run and validation summaries
+- Clean TTY output without timestamp clutter (timestamps appear automatically when piped, and always in `--legacy-output` mode)
 
 ## Logging
 
@@ -92,12 +93,15 @@ By default:
 
 Log level and log destination are controlled independently:
 
-| Flag                | Effect                                                          |
-| ------------------- | --------------------------------------------------------------- |
-| `--debug`           | Sets log level to DEBUG (logs still go to file)                 |
-| `--log-level=LEVEL` | Sets log level to specified level (DEBUG, INFO, WARNING, ERROR) |
-| `--show-logs`       | Streams logs to console in addition to file                     |
-| `--log-file=PATH`   | Path to log file (default: `./huginn.log`)                      |
+| Flag                | Effect                                                               |
+| ------------------- | -------------------------------------------------------------------- |
+| `--debug`           | Sets log level to DEBUG (logs still go to file)                      |
+| `--log-level=LEVEL` | Sets log level to specified level (DEBUG, INFO, WARNING, ERROR)      |
+| `--show-logs`       | Streams logs to console in addition to file                          |
+| `--log-file=PATH`   | Path to log file (default: `./huginn.log`)                           |
+| `--no-color`        | Disables ANSI colors even in a TTY (also honors `NO_COLOR`)          |
+| `--verbose`         | Prints a status line for every test case on `run`, including passes  |
+| `--legacy-output`   | Reverts to the prior flat timestamped status-line output for scripts |
 
 **Examples:**
 
@@ -117,9 +121,9 @@ huginn run --show-logs --debug --testbed testbed.yaml --plan test_plan.yaml
 
 The `--show-logs` flag is additive - logs always go to file, and the flag additionally streams them to the console (via stderr).
 
-## Console Layout with Logs (Not Yet Implemented)
+## Console Layout with Logs
 
-When `--show-logs` is enabled, logs currently appear interleaved with console output on stderr. A future enhancement would use Rich's `Live` display with a `Layout` to present logs in a separate panel:
+When `--show-logs` is enabled in an interactive TTY (and `--legacy-output` is not set), active progress contexts use Rich's `Live` display with a `Layout` to present logs in a dedicated scrolling panel beneath the progress bars:
 
 ```txt
 ┌─ Progress ────────────────────────────────────────────────────┐
@@ -135,12 +139,12 @@ When `--show-logs` is enabled, logs currently appear interleaved with console ou
 └───────────────────────────────────────────────────────────────┘
 ```
 
-This layout would maintain:
+This layout maintains:
 
-- A fixed progress section at the top
+- A fixed progress section at the top (showing overall run progress, current phase progress, and active parallel tests under `Running`)
 - A scrolling log panel below
 
-The log panel would only appear when `--show-logs` is set, keeping the default view clean.
+The log panel only appears when `--show-logs` is set in a TTY. When stdout is piped or `--legacy-output` is enabled, `--show-logs` falls back to interleaved `RichHandler` output on stderr.
 
 ## Output Class Interface
 
@@ -156,6 +160,9 @@ class Output:
         show_logs: bool = False,
         log_level: str = "INFO",
         log_file: Path | None = None,
+        no_color: bool = False,
+        legacy_output: bool = False,
+        verbose: bool = False,
     ) -> None: ...
 
     # Console output methods (always displayed)
@@ -175,6 +182,20 @@ class Output:
         """Print an error message to stderr (red)."""
         ...
 
+    def progress(
+        self,
+        description: str,
+        total: int,
+        *,
+        emit_plain_milestones: bool = True,
+    ) -> ProgressContext:
+        """Create a progress bar context manager."""
+        ...
+
+    def result(self, data: object) -> None:
+        """Display structured program output/results."""
+        ...
+
     # Logging methods (file by default, console with --show-logs)
     def log_debug(self, message: str, *args: object) -> None: ...
     def log_info(self, message: str, *args: object) -> None: ...
@@ -188,20 +209,11 @@ class Output:
     def log_error_fields(self, message: str, **fields: object) -> None: ...
 ```
 
-### Not Yet Implemented
+### Progress and Structured Result Helpers
 
-The following methods from the original design are not yet implemented:
+`Output.progress(description, total)` returns a `ProgressContext` supporting `advance()`, `update()`, secondary phase bars (`start_phase()`, `advance_phase()`, `finish_phase()`), and concurrent test tracking (`mark_running()`, `mark_finished()`).
 
-```python
-def progress(self, description: str, total: int) -> ProgressContext:
-    """Create a progress bar context."""
-    ...
-
-
-def result(self, data: Any) -> None:
-    """Display program output/results."""
-    ...
-```
+`Output.result(data)` renders `RunResult`, `ValidationResult`, mappings, and Rich renderables into tables and status banners. Phase summary tables always display `Pass` and `Fail` columns and add `Err`, `Lost`, `Block`, `Skip`, and `N/A` only when non-zero; fully blocked phases collapse to a single row in the failures callout.
 
 ## Instance Management
 
@@ -342,7 +354,11 @@ Both Rich's Console and Python's logging are thread-safe, which is important for
 When stdout is not a TTY (e.g., piped to a file or another process):
 
 - Rich automatically disables colors and animations
-- Progress bars degrade to simple text updates (once progress is implemented)
+- Console lines include millisecond timestamps (`HH:MM:SS.mmm`)
+- Progress bars degrade to plain-text milestone updates
+- Tables use ASCII borders and validation findings print as unwrapped lines
+
+When `--no-color` (or `NO_COLOR`) is set in an interactive TTY, colors are disabled while live progress bars and box borders remain active (and timestamps stay omitted). Pass `--legacy-output` (or set `HUGINN_LEGACY_OUTPUT=true` / `legacy_output = true` in `[tool.huginn]`) to opt into the prior flat timestamped output stream.
 
 ### Structured Logging
 

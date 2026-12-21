@@ -51,14 +51,16 @@ Paths default to locations relative to the current working directory, such as `.
 
 ### Logging options
 
-Every command except `inject`, `version` and shell completion accepts the same logging options. They are listed here once and referred to as the logging options in the tables below.
+Every command except `inject`, `version` and shell completion accepts the logging options below, and every command that prints output (including `inject new` and `inject into`) accepts `--no-color` and `--legacy-output`. They are listed here once and referred to as the logging options in the tables below.
 
-| Option        | Short | Env var            | Default        | Description                                             |
-| ------------- | ----- | ------------------ | -------------- | ------------------------------------------------------- |
-| `--debug`     |       | `HUGINN_DEBUG`     | off            | Enable DEBUG-level logging. Overrides `--log-level`.    |
-| `--log-level` |       | `HUGINN_LOG_LEVEL` | `INFO`         | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`).    |
-| `--show-logs` |       | `HUGINN_SHOW_LOGS` | off            | Stream logs to the console in addition to the log file. |
-| `--log-file`  |       | `HUGINN_LOG_FILE`  | `./huginn.log` | Path to the log file. Created on the first log record.  |
+| Option            | Short | Env var                | Default        | Description                                                                           |
+| ----------------- | ----- | ---------------------- | -------------- | ------------------------------------------------------------------------------------- |
+| `--debug`         |       | `HUGINN_DEBUG`         | off            | Enable DEBUG-level logging. Overrides `--log-level`.                                  |
+| `--log-level`     |       | `HUGINN_LOG_LEVEL`     | `INFO`         | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`).                                  |
+| `--show-logs`     |       | `HUGINN_SHOW_LOGS`     | off            | Stream logs to the console in addition to the log file (split panel in a TTY).        |
+| `--log-file`      |       | `HUGINN_LOG_FILE`      | `./huginn.log` | Path to the log file. Created on the first log record.                                |
+| `--no-color`      |       | `HUGINN_NO_COLOR`      | off            | Disable colored console output even in a TTY. Also respects the `NO_COLOR` env var.   |
+| `--legacy-output` |       | `HUGINN_LEGACY_OUTPUT` | off            | Use the legacy flat timestamped console output style instead of progress bars/tables. |
 
 ### Unknown key warnings
 
@@ -79,7 +81,7 @@ huginn run --mode <learning|testing> [--plan <path>] [--testbed <path> | --inven
            [--tags <tags>] [--exclude-tags <tags>] [--scenario <ids>] [--phase <ids>]
            [--test-case-group <ids>] [--test-id <ids>] [--test-id-pattern <regex>]
            [--results-dir <path>] [--parameters-dir <path>] [--output-dir <path>]
-           [--no-unknown-key-warnings] [logging options]
+           [--verbose] [--no-unknown-key-warnings] [logging options]
 ```
 
 | Option                      | Short | Env var                          | Default                | Description                                                                                                                        |
@@ -99,6 +101,7 @@ huginn run --mode <learning|testing> [--plan <path>] [--testbed <path> | --inven
 | `--results-dir`             |       | `HUGINN_RESULTS_DIR`             | `./results/`           | Directory where run results are written.                                                                                           |
 | `--parameters-dir`          |       | `HUGINN_PARAMETERS_DIR`          | `./parameters/`        | Directory where learned parameters are written in learning mode and read in testing mode.                                          |
 | `--output-dir`              |       | `HUGINN_OUTPUT_DIR`              | `<run-dir>/artifacts/` | Directory for run artifacts.                                                                                                       |
+| `--verbose`                 |       | `HUGINN_VERBOSE`                 | off                    | Print a status line for every test case, including passing tests.                                                                  |
 | `--no-unknown-key-warnings` |       | `HUGINN_NO_UNKNOWN_KEY_WARNINGS` | off                    | Do not warn about unknown keys in the test plan or testbed. See [Unknown key warnings](#unknown-key-warnings).                     |
 | logging options             |       |                                  |                        | See [Logging options](#logging-options).                                                                                           |
 
@@ -126,7 +129,7 @@ See [Test Plan Specification - CLI Filtering](test-plan.md#cli-filtering) for ho
 
 A test case that is `blocked` only because a phase it depends on was not run in learning mode does not count toward exit code 1. In learning mode, change and action jobs are skipped, and the phases after them are blocked (see [Blocking in learning mode](test-plan.md#blocking-in-learning-mode)). That is the expected outcome of learning a change-validation plan, so a learning run where only this happens exits 0. The run summary still counts these test cases as `blocked`, and the command prints how many of them were blocked this way. A test case blocked by a failed, errored or lost-applicability phase still makes the run exit 1.
 
-After the run, the command prints the run status and a summary line with one count per status, for example `Summary: total=12 passed=10 failed=0 errored=0 not_applicable=1 lost_applicability=1 skipped=0 blocked=0`. `lost_applicability` counts test cases in which a device stopped supporting the job's command after its parameters were learned; see [Lost Applicability](../concepts/glossary.md#lost-applicability).
+After the run, the command renders a phase summary table (always showing `Pass` and `Fail`, and adding `Err`, `Lost`, `Block`, `Skip` and `N/A` when non-zero), a callout for failures and collapsed blocked phases, and a final status banner with result and report paths. Pass `--legacy-output` to print the prior flat `Run status:` and `Summary: total=...` lines instead. `lost_applicability` (`Lost`) counts test cases in which a device stopped supporting the job's command after its parameters were learned; see [Lost Applicability](../concepts/glossary.md#lost-applicability).
 
 An invalid `--test-id-pattern` regular expression is a [usage error](#usage-errors): the run does not start and the command exits 2.
 
@@ -251,6 +254,8 @@ huginn inject new <PATH> (--phase <ids> | --parent-group <id>) [--plan <dir>] [-
 | `--tags`                    |       |                                  | none              | Tags to set on each new test case. Repeatable, comma-separated.                                                   |
 | `--id-style`                |       |                                  | `prefix-counter`  | ID generation style. `prefix-counter` is the only style implemented; any other value is a usage error.            |
 | `--dry-run`                 |       |                                  | off               | Print the planned changes without writing any files.                                                              |
+| `--no-color`                |       | `HUGINN_NO_COLOR`                | off               | Disable colored console output. See [Logging options](#logging-options).                                          |
+| `--legacy-output`           |       | `HUGINN_LEGACY_OUTPUT`           | off               | Use legacy flat timestamped console output. See [Logging options](#logging-options).                              |
 | `--no-unknown-key-warnings` |       | `HUGINN_NO_UNKNOWN_KEY_WARNINGS` | off               | Do not warn about unknown keys in the test plan or testbed. See [Unknown key warnings](#unknown-key-warnings).    |
 
 ### How IDs and names are derived

@@ -69,7 +69,8 @@ def test_run_learning_mode_writes_html_report(
 
     assert result.exit_code == 0
     assert (tmp_path / "reports" / "latest" / "index.html").exists()
-    assert "Run report written to reports/latest/" in result.stdout
+    assert "Report:" in result.stdout
+    assert "index.html" in result.stdout
 
 
 def test_run_learning_mode_deduplicates_reused_test_ids(
@@ -87,6 +88,7 @@ def test_run_learning_mode_deduplicates_reused_test_ids(
             "run",
             "--mode",
             "learning",
+            "--legacy-output",
             "--testbed",
             str(tmp_path / "testbed.yaml"),
             "--plan",

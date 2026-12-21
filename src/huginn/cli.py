@@ -46,6 +46,7 @@ from huginn.inject import InjectPlan
 from huginn.loaders import ConfigurationError, load_test_plan, load_testbed
 from huginn.models import RunResult, RunSummary, Testbed, TestPlan
 from huginn.output import Output
+from huginn.output_renderers import RunResultSummary, ValidationResultSummary
 from huginn.plan_filtering import PlanFilterOptions
 from huginn.plugin_registry import PluginRegistry
 from huginn.project_config import ProjectConfig, load_project_config
@@ -124,6 +125,33 @@ LogFileOption = Annotated[
         "--log-file",
         help="Path to log file (default: ./huginn.log).",
         envvar="HUGINN_LOG_FILE",
+    ),
+]
+
+NoColorOption = Annotated[
+    bool,
+    typer.Option(
+        "--no-color",
+        help="Disable colored console output.",
+        envvar="HUGINN_NO_COLOR",
+    ),
+]
+
+LegacyOutputOption = Annotated[
+    bool,
+    typer.Option(
+        "--legacy-output",
+        help="Use legacy flat timestamped console output.",
+        envvar="HUGINN_LEGACY_OUTPUT",
+    ),
+]
+
+VerboseOption = Annotated[
+    bool,
+    typer.Option(
+        "--verbose",
+        help="Print a status line for every test case, including passing tests.",
+        envvar="HUGINN_VERBOSE",
     ),
 ]
 
@@ -341,6 +369,9 @@ def run(
     log_level: LogLevelOption = "INFO",
     show_logs: ShowLogsOption = False,
     log_file: LogFileOption = None,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
+    verbose: VerboseOption = False,
     results_dir: Annotated[
         Path | None,
         typer.Option(
@@ -405,8 +436,12 @@ def run(
         log_level=log_level,
         show_logs=show_logs,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
+        verbose=verbose,
     )
-    output.status(f"Starting run in {mode.value} mode")
+    if legacy_output:
+        output.status(f"Starting run in {mode.value} mode")
     output.log_debug_fields(
         "CLI run options",
         plan=plan,
@@ -463,24 +498,14 @@ def run(
             output.error(error.traceback_text)
         raise typer.Exit(code=_exit_code_for_run_error(error.code)) from error
 
-    output.status(f"Run status: {result.summary.status}")
-    output.status(
-        "Summary: "
-        f"total={result.summary.total} "
-        f"passed={result.summary.passed} "
-        f"failed={result.summary.failed} "
-        f"errored={result.summary.errored} "
-        f"not_applicable={result.summary.not_applicable} "
-        f"lost_applicability={result.summary.lost_applicability} "
-        f"skipped={result.summary.skipped} "
-        f"blocked={result.summary.blocked}"
-    )
+    if legacy_output:
+        _report_legacy_run_summary(result, output)
+    else:
+        _report_modern_run_summary(result, output)
     if result.summary.total == 0:
         output.warning("No test cases were selected for execution")
     _report_learning_mode_blocks(result.summary, output)
     _report_abort(result, output)
-    output.status("Run artifacts written to results/")
-    output.status("Run report written to reports/latest/")
     if _run_has_failures(result):
         raise typer.Exit(code=1)
 
@@ -598,6 +623,8 @@ def validate(
     log_level: LogLevelOption = "INFO",
     show_logs: ShowLogsOption = False,
     log_file: LogFileOption = None,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     parameters_dir: Annotated[
         Path | None,
         typer.Option(
@@ -626,8 +653,11 @@ def validate(
         log_level=log_level,
         show_logs=show_logs,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
     )
-    output.status("Starting validation")
+    if legacy_output:
+        output.status("Starting validation")
     output.log_debug_fields(
         "CLI validate options",
         plan=plan,
@@ -671,22 +701,27 @@ def validate(
     except ConfigurationError as error:
         output.error(f"ERROR: {error}")
         raise typer.Exit(code=1) from error
-    output.status(f"Validation status: {'passed' if result.valid else 'failed'}")
-    output.status(
-        "Summary: "
-        f"test_cases={len(result.test_cases)} "
-        f"warnings={len(result.warnings)} "
-        f"errors={len(result.errors)}"
-    )
-    output.status("Validation artifacts written to results/")
+    if legacy_output:
+        output.status(f"Validation status: {'passed' if result.valid else 'failed'}")
+        output.status(
+            "Summary: "
+            f"test_cases={len(result.test_cases)} "
+            f"warnings={len(result.warnings)} "
+            f"errors={len(result.errors)}"
+        )
+        output.status("Validation artifacts written to results/")
 
-    for warning in result.warnings:
-        output.warning(f"WARNING [{warning.code}]: {warning.message}")
+        for warning in result.warnings:
+            output.warning(f"WARNING [{warning.code}]: {warning.message}")
 
-    if not result.valid:
-        for error in result.errors:
-            output.error(f"ERROR [{error.code}]: {error.message}")
-        raise typer.Exit(code=3)
+        if not result.valid:
+            for error in result.errors:
+                output.error(f"ERROR [{error.code}]: {error.message}")
+            raise typer.Exit(code=3)
+    else:
+        output.result(ValidationResultSummary(result=result, results_path="results/"))
+        if not result.valid:
+            raise typer.Exit(code=3)
 
 
 def _summary_has_failures(summary: RunSummary) -> bool:
@@ -712,6 +747,51 @@ def _run_has_failures(result: RunResult) -> bool:
     before any test case was selected still fails.
     """
     return result.aborted is not None or _summary_has_failures(result.summary)
+
+
+def _report_legacy_run_summary(result: RunResult, output: Output) -> None:
+    """Print the legacy flat status and summary lines after ``huginn run``."""
+    output.status(f"Run status: {result.summary.status}")
+    output.status(
+        "Summary: "
+        f"total={result.summary.total} "
+        f"passed={result.summary.passed} "
+        f"failed={result.summary.failed} "
+        f"errored={result.summary.errored} "
+        f"not_applicable={result.summary.not_applicable} "
+        f"lost_applicability={result.summary.lost_applicability} "
+        f"skipped={result.summary.skipped} "
+        f"blocked={result.summary.blocked}"
+    )
+    output.status("Run artifacts written to results/")
+    output.status("Run report written to reports/latest/")
+
+
+def _report_modern_run_summary(result: RunResult, output: Output) -> None:
+    """Render the structured summary table and footer after ``huginn run``."""
+    results_path = _relative_display_path(result.run_dir) or "results/"
+    report_path = (
+        _relative_display_path(result.report_path)
+        if result.report_path is not None
+        else "reports/latest/"
+    )
+    output.result(
+        RunResultSummary(
+            result=result,
+            results_path=results_path,
+            report_path=report_path,
+        )
+    )
+
+
+def _relative_display_path(path: Path | None) -> str | None:
+    """Format a path relative to cwd when inside it, else return its string."""
+    if path is None:
+        return None
+    try:
+        return str(path.relative_to(Path.cwd()))
+    except ValueError:
+        return str(path)
 
 
 def _report_abort(result: RunResult, output: Output) -> None:
@@ -841,6 +921,9 @@ def _build_output(
     log_level: str,
     show_logs: bool,
     log_file: Path | None,
+    no_color: bool = False,
+    legacy_output: bool = False,
+    verbose: bool = False,
 ) -> Output:
     """Build output coordinator for console and logging streams."""
     resolved_log_level = "DEBUG" if debug else log_level
@@ -848,6 +931,9 @@ def _build_output(
         show_logs=show_logs,
         log_level=resolved_log_level,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
+        verbose=verbose,
     )
 
 
@@ -1007,6 +1093,8 @@ def reconcile(
     log_level: LogLevelOption = "INFO",
     show_logs: ShowLogsOption = False,
     log_file: LogFileOption = None,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     no_unknown_key_warnings: NoUnknownKeyWarningsOption = False,
 ) -> None:
     """Reconcile failing test cases into new test case groups.
@@ -1028,6 +1116,8 @@ def reconcile(
         log_level=log_level,
         show_logs=show_logs,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
     )
     output.status(f"Reconciling failures for phase '{phase}'")
     output.log_debug_fields(
@@ -1164,6 +1254,8 @@ def relearn(
     log_level: LogLevelOption = "INFO",
     show_logs: ShowLogsOption = False,
     log_file: LogFileOption = None,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     no_unknown_key_warnings: NoUnknownKeyWarningsOption = False,
 ) -> None:
     """Re-learn parameters for failed tests from the latest testing run.
@@ -1195,6 +1287,8 @@ def relearn(
         log_level=log_level,
         show_logs=show_logs,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
     )
     output.status("Analyzing latest testing run for failures")
     output.log_debug_fields(
@@ -1524,6 +1618,8 @@ def prune(
     log_level: LogLevelOption = "INFO",
     show_logs: ShowLogsOption = False,
     log_file: LogFileOption = None,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     dry_run: Annotated[
         bool,
         typer.Option(
@@ -1572,6 +1668,8 @@ def prune(
         log_level=log_level,
         show_logs=show_logs,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
     )
     output.status("Pruning non-applicable tests from test plan")
     output.log_debug_fields(
@@ -1770,6 +1868,8 @@ def execute(
     log_level: LogLevelOption = "INFO",
     show_logs: ShowLogsOption = False,
     log_file: LogFileOption = None,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     no_unknown_key_warnings: NoUnknownKeyWarningsOption = False,
 ) -> None:
     """Execute ad-hoc commands on testbed devices.
@@ -1791,6 +1891,8 @@ def execute(
         log_level=log_level,
         show_logs=show_logs,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
     )
 
     try:
@@ -1904,6 +2006,8 @@ def inject_new(
             help="Preview changes without writing.",
         ),
     ] = False,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     no_unknown_key_warnings: NoUnknownKeyWarningsOption = False,
 ) -> None:
     """Create a new test case group from job files.
@@ -1923,14 +2027,13 @@ def inject_new(
         compute_inject_plan,
     )
 
+    output = Output(no_color=no_color, legacy_output=legacy_output)
     if not phase and not parent_group:
-        output = Output()
         output.error("Provide --phase or --parent-group (or both)")
         raise typer.Exit(code=1)
 
     plan_path = plan or Path.cwd() / "test_plan"
     project_root = plan_path.parent
-    output = Output()
 
     resolved_target_groups = _split_csv_option_values(target_groups)
     resolved_tags = _split_csv_option_values(tags)
@@ -2036,6 +2139,8 @@ def inject_into(
             help="Preview changes without writing.",
         ),
     ] = False,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     no_unknown_key_warnings: NoUnknownKeyWarningsOption = False,
 ) -> None:
     """Add job files to an existing test case group.
@@ -2055,7 +2160,7 @@ def inject_into(
 
     plan_path = plan or Path.cwd() / "test_plan"
     project_root = plan_path.parent
-    output = Output()
+    output = Output(no_color=no_color, legacy_output=legacy_output)
 
     resolved_target_groups = _split_csv_option_values(target_groups)
     resolved_tags = _split_csv_option_values(tags)
@@ -2272,6 +2377,8 @@ def import_(
     log_level: LogLevelOption = "INFO",
     show_logs: ShowLogsOption = False,
     log_file: LogFileOption = None,
+    no_color: NoColorOption = False,
+    legacy_output: LegacyOutputOption = False,
     no_unknown_key_warnings: NoUnknownKeyWarningsOption = False,
 ) -> None:
     """Import catalog jobs that match the features scoped on each device.
@@ -2295,6 +2402,8 @@ def import_(
         log_level=log_level,
         show_logs=show_logs,
         log_file=log_file,
+        no_color=no_color,
+        legacy_output=legacy_output,
     )
     plan_path = _resolve_plan_option(plan)
     output.log_debug_fields(
