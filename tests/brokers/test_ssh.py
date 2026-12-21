@@ -451,6 +451,35 @@ class TestExecute:
             mock_driver.send_command.assert_awaited_once_with("show disks | nomore")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "command",
+        ["show control local-properties", "show control local-properties | nomore"],
+    )
+    async def test_execute_viptela_turns_off_paging(
+        self, broker: SSHBroker, command: str
+    ) -> None:
+        """SD-WAN controllers page long output, so | nomore is added once."""
+        config = ConnectionConfig(
+            device_name="vsmart-1",
+            host="192.0.2.32",
+            port=22,
+            os="viptela",
+            credentials={"username": "admin", "password": "secret"},
+            options={},
+        )
+        with patch("huginn.brokers.ssh.AsyncGenericDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.send_command.return_value = MagicMock(result="ok")
+            mock_driver_class.return_value = mock_driver
+
+            handle = await broker.connect(config)
+            await broker.execute(handle, command)
+
+            mock_driver.send_command.assert_awaited_once_with(
+                "show control local-properties | nomore"
+            )
+
+    @pytest.mark.asyncio
     async def test_execute_not_connected(
         self, broker: SSHBroker, connection_handle: ConnectionHandle
     ) -> None:
