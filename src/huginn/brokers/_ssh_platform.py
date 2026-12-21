@@ -30,6 +30,9 @@ OS_TO_SCRAPLI_PLATFORM: dict[str, str] = {
 COMMAND_SUFFIX: dict[str, str] = {
     # The ISE CLI accepts "terminal length 0" but still pages some commands.
     "ise": " | nomore",
+    # SD-WAN controllers still page output longer than a screen after the
+    # on-open "paginate false", and scrapli then times out waiting for a prompt.
+    "viptela": " | nomore",
 }
 
 # Commands the scrapli generic driver sends after login, keyed by OS. Core
