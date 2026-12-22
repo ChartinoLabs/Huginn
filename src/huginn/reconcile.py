@@ -9,6 +9,7 @@ from typing import cast
 
 import yaml
 
+from huginn._path_safety import safe_child_path, validate_safe_identifier
 from huginn.loaders import ConfigurationError, discover_yaml_files, load_test_plan
 from huginn.models import (
     InclusionPath,
@@ -22,6 +23,17 @@ from huginn.output import Output
 
 class ReconcileError(ValueError):
     """Raised when reconciliation cannot proceed."""
+
+
+def _safe_reconcile_path(
+    base_dir: Path, identifier: str, filename: str, *, kind: str
+) -> Path:
+    """Validate an identifier and resolve a contained child path."""
+    try:
+        validate_safe_identifier(identifier, kind=kind)
+        return safe_child_path(base_dir, filename, kind=kind)
+    except ValueError as error:
+        raise ReconcileError(str(error)) from error
 
 
 @dataclass(frozen=True)
@@ -514,8 +526,12 @@ def copy_parameter_files(
     """
     copied = 0
     for source_id, dest_id in copies:
-        source_path = parameters_dir / f"{source_id}.json"
-        dest_path = parameters_dir / f"{dest_id}.json"
+        source_path = _safe_reconcile_path(
+            parameters_dir, source_id, f"{source_id}.json", kind="source test_id"
+        )
+        dest_path = _safe_reconcile_path(
+            parameters_dir, dest_id, f"{dest_id}.json", kind="destination test_id"
+        )
 
         if not source_path.is_file():
             output.warning(
@@ -588,7 +604,9 @@ def _apply_directory(
 
     Returns the path to the new definitions file.
     """
-    new_file = plan_dir / f"reconciled-{phase_name}.yaml"
+    new_file = _safe_reconcile_path(
+        plan_dir, phase_name, f"reconciled-{phase_name}.yaml", kind="phase_name"
+    )
     existing_data: dict[str, object] = (
         _load_raw_yaml(new_file) if new_file.is_file() else {}
     )

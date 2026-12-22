@@ -22,6 +22,8 @@ from huginn.reconcile import (
     FailingTestCase,
     ReconcileError,
     ReconcileInput,
+    ReconcilePlan,
+    _apply_directory,
     apply_reconcile_plan,
     compute_reconcile_plan,
     copy_parameter_files,
@@ -1263,3 +1265,66 @@ class TestReconcileRoundTrip:
         assert group.fail_on_new is False
         assert plan.test_cases["lp-t1-s1-post"].fail_on_new is override
         assert plan.resolve_fail_on_new(group, "lp-t1-s1-post") is (override is None)
+
+
+class TestReconcilePathSafety:
+    """Path traversal defenses in reconcile file operations."""
+
+    @pytest.mark.parametrize(
+        ("source_id", "dest_id"),
+        [
+            ("../../escape", "safe-dest"),
+            ("/tmp/pwned", "safe-dest"),
+            ("safe-src", "../../escape"),
+            ("safe-src", "/tmp/pwned"),
+            ("a/b", "safe-dest"),
+            ("safe-src", "a\\b"),
+            ("", "safe-dest"),
+            ("safe-src", ".."),
+        ],
+    )
+    def test_copy_parameter_files_rejects_unsafe_ids(
+        self,
+        tmp_path: Path,
+        output: Output,
+        source_id: str,
+        dest_id: str,
+    ) -> None:
+        """copy_parameter_files rejects traversal or unsafe source/dest IDs."""
+        params_dir = tmp_path / "nested" / "parameters"
+        params_dir.mkdir(parents=True)
+        (params_dir / "safe-src.json").write_text('{"ok": true}', encoding="utf-8")
+
+        with pytest.raises(ReconcileError, match="Invalid"):
+            copy_parameter_files(
+                parameters_dir=params_dir,
+                copies=[(source_id, dest_id)],
+                output=output,
+            )
+
+        assert not (tmp_path / "escape.json").exists()
+
+    @pytest.mark.parametrize(
+        "bad_phase",
+        ["../../evil", "/tmp/evil", "sub/phase", "sub\\phase", "", ".", ".."],
+    )
+    def test_apply_directory_rejects_unsafe_phase_name(
+        self,
+        tmp_path: Path,
+        bad_phase: str,
+    ) -> None:
+        """_apply_directory rejects traversal phase names without writing outside."""
+        plan_dir = tmp_path / "nested" / "plan"
+        plan_dir.mkdir(parents=True)
+        reconcile_plan = ReconcilePlan(
+            new_test_cases={"1.0.0-s-p": {"title": "T", "job": "jobs/t.py"}},
+            new_groups={},
+            phase_group_replacements={},
+            parameter_copies=[],
+            skipped_existing=[],
+        )
+
+        with pytest.raises(ReconcileError, match="Invalid phase_name"):
+            _apply_directory(plan_dir, reconcile_plan, bad_phase)
+
+        assert not (tmp_path / "evil.yaml").exists()

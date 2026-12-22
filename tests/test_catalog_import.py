@@ -1283,3 +1283,15 @@ def test_cli_reports_failed_verification(
     assert result.exit_code == 1
     assert "failed validation" in result.output
     assert "does not match" in result.output
+
+
+@pytest.mark.parametrize("bad_group", ["../../evil", "/tmp/evil", "a/b", ".."])
+def test_cli_import_rejects_unsafe_group_without_writing_outside_plan(
+    project: Path, bad_group: str
+) -> None:
+    """``huginn import --group`` rejects traversal names without writing."""
+    result = _import(project, "--group", bad_group)
+    assert result.exit_code == 1
+    assert "Invalid group_id" in result.output
+    assert not (project / "evil.yaml").exists()
+    assert not (project / "test_plan" / "test_cases").exists()

@@ -1,0 +1,1 @@
+Validated test plan identifiers (`test_id`, `group_id`, `phase_name`, `scenario_id`, and CLI `--group`) and enforced directory containment when reading or writing parameter and plan files to prevent path traversal and crashes.

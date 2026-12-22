@@ -9,6 +9,7 @@ from typing import cast
 
 import yaml
 
+from huginn._path_safety import validate_safe_identifier
 from huginn.enums import ConnectionProtocol
 from huginn.models import (
     DIRECT_INCLUSION,
@@ -43,6 +44,14 @@ _RESERVED_CONNECTION_KEYS = frozenset({"protocol", "host", "port", "credential"}
 
 class ConfigurationError(ValueError):
     """Raised when input YAML is missing required structure."""
+
+
+def _validate_plan_identifier(value: str, *, kind: str) -> str:
+    """Validate a plan identifier and raise ConfigurationError on failure."""
+    try:
+        return validate_safe_identifier(value, kind=kind)
+    except ValueError as exc:
+        raise ConfigurationError(str(exc)) from exc
 
 
 def _load_yaml(path: Path) -> dict[str, object]:
@@ -869,6 +878,7 @@ def _load_test_cases(data: dict[str, object]) -> dict[str, TestCaseDefinition]:
     for test_id, raw_test_case in raw_test_cases.items():
         if not isinstance(test_id, str):
             raise ConfigurationError("Test case ids must be strings")
+        _validate_plan_identifier(test_id, kind="test_id")
         test_case_mapping = _require_mapping(
             raw_test_case,
             f"Test case '{test_id}' must be a mapping",
@@ -939,6 +949,7 @@ def _parse_test_case_group(
     """Parse and validate one test case group mapping entry."""
     if not isinstance(group_name, str):
         raise ConfigurationError("Test case group names must be strings")
+    _validate_plan_identifier(group_name, kind="group_id")
 
     group_mapping = _require_mapping(
         raw_group,
@@ -1241,6 +1252,7 @@ def _parse_scenario(scenario_name: object, raw_scenario: object) -> Scenario:
     """Parse and validate one scenario mapping entry."""
     if not isinstance(scenario_name, str):
         raise ConfigurationError("Scenario names must be strings")
+    _validate_plan_identifier(scenario_name, kind="scenario_id")
 
     scenario_mapping = _require_mapping(
         raw_scenario,
@@ -1282,6 +1294,7 @@ def _parse_phase(
     """Parse and validate one phase mapping entry."""
     if not isinstance(phase_name, str):
         raise ConfigurationError("Phase names must be strings")
+    _validate_plan_identifier(phase_name, kind="phase_name")
 
     phase_mapping = _require_mapping(
         raw_phase,
