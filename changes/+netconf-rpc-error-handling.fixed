@@ -1,1 +1,0 @@
-Fixed `NETCONFBroker` silently succeeding on `<rpc-error>` responses in `execute`, `get`, `lock`, `unlock`, `commit`, and `discard_changes`, and raised `TimeoutError` consistently on `ScrapliTimeout` across datastore operations.

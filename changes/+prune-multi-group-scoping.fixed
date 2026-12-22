@@ -1,1 +1,0 @@
-Fixed `huginn prune` to scope full-test pruning per test case group and aggregate applicability across all executions of multi-group test cases so passing tests in other groups are preserved.

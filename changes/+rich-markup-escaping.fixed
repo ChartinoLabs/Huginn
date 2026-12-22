@@ -1,1 +1,0 @@
-Disabled Rich markup parsing for raw device output in `huginn execute` and dynamic table cells in `huginn run` and `huginn validate` so bracketed strings such as `[/configure router]` render verbatim instead of raising `MarkupError`.

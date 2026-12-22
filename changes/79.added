@@ -1,1 +1,0 @@
-Overhauled CLI output with stacked progress bars (`Output.progress()`), structured summary tables and failure callouts (`Output.result()`), a Rich `Live`/`Layout` split panel for `--show-logs`, `--no-color` / `NO_COLOR` support across all commands, `--verbose` on `run`, and `--legacy-output` opt-in for the prior flat timestamped output style.
