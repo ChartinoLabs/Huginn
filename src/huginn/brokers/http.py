@@ -5,6 +5,7 @@ for RESTful API connectivity. It supports GET and edit (POST/PUT/PATCH/DELETE)
 operations.
 """
 
+import builtins
 import json
 import logging
 import time
@@ -53,6 +54,9 @@ async def _login_apic(session: aiohttp.ClientSession, config: ConnectionConfig) 
     try:
         async with session.post("/api/aaaLogin.json", json=body) as response:
             status = response.status
+    except (ServerTimeoutError, builtins.TimeoutError) as e:
+        detail = str(e) or "request timed out"
+        raise TimeoutError(f"APIC login to {config.host} timed out: {detail}") from e
     except Exception as e:
         raise ConnectionError(
             f"APIC login to {config.host} failed: {str(e) or type(e).__name__}"
@@ -155,6 +159,7 @@ class HTTPBroker:
 
         Raises:
             ConnectionError: If session cannot be created.
+            TimeoutError: If APIC login times out.
         """
         # Build base URL from host and port
         scheme = config.options.get("scheme", "https")
@@ -441,8 +446,9 @@ class HTTPBroker:
                 )
         except AuthenticationError:
             raise
-        except ServerTimeoutError as e:
-            raise TimeoutError(f"GET {path} timed out: {e}") from e
+        except (ServerTimeoutError, builtins.TimeoutError) as e:
+            detail = str(e) or "request timed out"
+            raise TimeoutError(f"GET {path} timed out: {detail}") from e
         except ClientResponseError as e:
             raise OperationError(f"GET {path} failed: {e.status} {e.message}") from e
         except Exception as e:
@@ -531,8 +537,9 @@ class HTTPBroker:
                 )
         except AuthenticationError:
             raise
-        except ServerTimeoutError as e:
-            raise TimeoutError(f"{method} {path} timed out: {e}") from e
+        except (ServerTimeoutError, builtins.TimeoutError) as e:
+            detail = str(e) or "request timed out"
+            raise TimeoutError(f"{method} {path} timed out: {detail}") from e
         except ClientResponseError as e:
             raise OperationError(
                 f"{method} {path} failed: {e.status} {e.message}"
