@@ -11,7 +11,7 @@ from typing import Any, cast
 from ruamel.yaml import YAML
 
 from huginn.loaders import ConfigurationError, discover_yaml_files, load_test_plan
-from huginn.models import DIRECT_INCLUSION, TestPlan
+from huginn.models import DIRECT_INCLUSION, TestCaseGroup, TestPlan
 from huginn.output import Output
 
 _ruamel = YAML()
@@ -90,14 +90,41 @@ def find_latest_learning_results(results_dir: Path) -> Path:
     return run_json
 
 
+@dataclass
+class _GroupTestApplicability:
+    """Aggregated applicability observations for one (group_id, test_id) pair."""
+
+    test_id: str
+    group_id: str
+    scenario_id: str
+    applicable_devices: list[str] = field(default_factory=list)
+    not_applicable_devices: dict[str, str] = field(default_factory=dict)
+
+    def record(
+        self,
+        applicable: list[str],
+        na_devices: dict[str, str],
+    ) -> None:
+        """Merge one execution's device applicability into this group record."""
+        for device in applicable:
+            if device not in self.applicable_devices:
+                self.applicable_devices.append(device)
+            self.not_applicable_devices.pop(device, None)
+        for device, reason in na_devices.items():
+            if (
+                device not in self.applicable_devices
+                and device not in self.not_applicable_devices
+            ):
+                self.not_applicable_devices[device] = reason
+
+
 def parse_applicability_from_run(run_json_path: Path) -> PruneInput:
     """Read learning results and extract non-applicable device information."""
     raw = json.loads(run_json_path.read_text(encoding="utf-8"))
     run_dir = run_json_path.parent
 
-    partial_tests: list[NotApplicableTestCase] = []
-    full_tests: list[NotApplicableTestCase] = []
-    seen_test_ids: set[str] = set()
+    group_tests: dict[tuple[str, str], _GroupTestApplicability] = {}
+    run_applicable: dict[str, set[str]] = {}
 
     for scenario in raw.get("scenarios", []):
         scenario_id = scenario["id"]
@@ -110,12 +137,11 @@ def parse_applicability_from_run(run_json_path: Path) -> PruneInput:
                         group_id=group_id,
                         scenario_id=scenario_id,
                         run_dir=run_dir,
-                        seen=seen_test_ids,
-                        partial=partial_tests,
-                        full=full_tests,
+                        group_tests=group_tests,
+                        run_applicable=run_applicable,
                     )
 
-    return PruneInput(partial_tests=partial_tests, full_tests=full_tests)
+    return _classify_applicability(group_tests, run_applicable)
 
 
 def _collect_na_test_case(
@@ -124,13 +150,12 @@ def _collect_na_test_case(
     group_id: str,
     scenario_id: str,
     run_dir: Path,
-    seen: set[str],
-    partial: list[NotApplicableTestCase],
-    full: list[NotApplicableTestCase],
+    group_tests: dict[tuple[str, str], _GroupTestApplicability],
+    run_applicable: dict[str, set[str]],
 ) -> None:
-    """Process a single test case entry and append to partial/full lists."""
-    test_id = test_case["test_id"]
-    if not isinstance(test_id, str) or test_id in seen:
+    """Record applicability for a single test case execution."""
+    test_id = test_case.get("test_id")
+    if not isinstance(test_id, str):
         return
 
     result_path = test_case.get("result_path")
@@ -141,26 +166,92 @@ def _collect_na_test_case(
     if detail is None:
         return
 
-    na_devices = detail.get("not_applicable_devices", {})
-    if not isinstance(na_devices, dict) or not na_devices:
-        return
-
-    seen.add(test_id)
+    raw_na = detail.get("not_applicable_devices", {})
+    na_devices: dict[str, str] = dict(raw_na) if isinstance(raw_na, dict) else {}
     all_devices = _extract_all_devices(detail)
     applicable = [d for d in all_devices if d not in na_devices]
 
-    entry = NotApplicableTestCase(
-        test_id=test_id,
-        group_id=group_id,
-        scenario_id=scenario_id,
-        not_applicable_devices=dict(na_devices),
-        applicable_devices=applicable,
-    )
+    key = (group_id, test_id)
+    agg = group_tests.get(key)
+    if agg is None:
+        agg = _GroupTestApplicability(
+            test_id=test_id,
+            group_id=group_id,
+            scenario_id=scenario_id,
+        )
+        group_tests[key] = agg
 
+    agg.record(applicable, na_devices)
     if applicable:
-        partial.append(entry)
-    else:
-        full.append(entry)
+        run_applicable.setdefault(test_id, set()).update(applicable)
+
+
+def _classify_applicability(
+    group_tests: dict[tuple[str, str], _GroupTestApplicability],
+    run_applicable: dict[str, set[str]],
+) -> PruneInput:
+    """Classify aggregated per-group records into partial and full N/A entries."""
+    full_tests: list[NotApplicableTestCase] = []
+    partial_by_test: dict[str, _GroupTestApplicability] = {}
+
+    for agg in group_tests.values():
+        if not agg.not_applicable_devices:
+            continue
+        if not agg.applicable_devices:
+            full_tests.append(
+                NotApplicableTestCase(
+                    test_id=agg.test_id,
+                    group_id=agg.group_id,
+                    scenario_id=agg.scenario_id,
+                    not_applicable_devices=dict(agg.not_applicable_devices),
+                    applicable_devices=[],
+                )
+            )
+            continue
+
+        _merge_partial_applicability(
+            partial_by_test,
+            agg,
+            run_applicable.get(agg.test_id, set()),
+        )
+
+    partial_tests = [
+        NotApplicableTestCase(
+            test_id=agg.test_id,
+            group_id=agg.group_id,
+            scenario_id=agg.scenario_id,
+            not_applicable_devices=dict(agg.not_applicable_devices),
+            applicable_devices=list(agg.applicable_devices),
+        )
+        for agg in partial_by_test.values()
+        if agg.not_applicable_devices
+    ]
+    return PruneInput(partial_tests=partial_tests, full_tests=full_tests)
+
+
+def _merge_partial_applicability(
+    partial_by_test: dict[str, _GroupTestApplicability],
+    agg: _GroupTestApplicability,
+    ever_applicable: set[str],
+) -> None:
+    """Merge a group's partial N/A devices into the run-wide partial record."""
+    truly_na = {
+        device: reason
+        for device, reason in agg.not_applicable_devices.items()
+        if device not in ever_applicable
+    }
+    if not truly_na:
+        return
+
+    merged = partial_by_test.get(agg.test_id)
+    if merged is None:
+        merged = _GroupTestApplicability(
+            test_id=agg.test_id,
+            group_id=agg.group_id,
+            scenario_id=agg.scenario_id,
+        )
+        partial_by_test[agg.test_id] = merged
+    merged.record(agg.applicable_devices, truly_na)
 
 
 def _load_test_case_detail(path: Path) -> RawYAML | None:
@@ -212,16 +303,20 @@ def compute_prune_plan(
     exclude_from_groups: dict[str, list[str]] = {}
     skipped: list[str] = []
 
-    for entry in prune_input.partial_tests:
-        _compute_partial_entry(entry, test_plan, exclude_devices_updates, skipped)
+    _compute_partial_updates(
+        prune_input.partial_tests, test_plan, exclude_devices_updates, skipped
+    )
 
     for entry in prune_input.full_tests:
-        listing_groups = _groups_listing_test(entry.test_id, test_plan)
+        listing_groups = _groups_listing_test_for_entry(entry, test_plan)
         if not listing_groups:
-            skipped.append(entry.test_id)
+            if entry.test_id not in skipped:
+                skipped.append(entry.test_id)
             continue
         for group_id in listing_groups:
-            exclude_from_groups.setdefault(group_id, []).append(entry.test_id)
+            group_tests = exclude_from_groups.setdefault(group_id, [])
+            if entry.test_id not in group_tests:
+                group_tests.append(entry.test_id)
 
     orphaned = (
         _find_orphaned_tests(exclude_from_groups, test_plan) if remove_orphans else []
@@ -235,42 +330,79 @@ def compute_prune_plan(
     )
 
 
-def _groups_listing_test(test_id: str, test_plan: TestPlan) -> list[str]:
-    """Return the groups that list ``test_id`` in their own ``tests``.
-
-    Groups that only inherit the test through nested ``groups`` are left out:
-    removing the test from the groups that list it removes it from them too.
-    """
-    return [
-        group_id
-        for group_id, group in test_plan.test_case_groups.items()
-        if test_id in group.tests and DIRECT_INCLUSION in group.paths_for(test_id)
-    ]
+def _directly_lists_test(group: TestCaseGroup | None, test_id: str) -> bool:
+    """Return whether ``group`` lists ``test_id`` in its own ``tests``."""
+    return (
+        group is not None
+        and test_id in group.tests
+        and DIRECT_INCLUSION in group.paths_for(test_id)
+    )
 
 
-def _compute_partial_entry(
+def _groups_listing_test_for_entry(
     entry: NotApplicableTestCase,
+    test_plan: TestPlan,
+) -> list[str]:
+    """Return direct-listing groups scoped to ``entry.group_id``.
+
+    Includes ``entry.group_id`` itself if it directly lists ``entry.test_id``,
+    plus any descendant group under ``entry.group_id`` that directly lists
+    ``entry.test_id``. Unrelated sibling groups are left untouched.
+    """
+    group = test_plan.test_case_groups.get(entry.group_id)
+    if group is None or entry.test_id not in group.tests:
+        return []
+
+    listing: list[str] = []
+    seen: set[str] = set()
+    paths = group.paths_for(entry.test_id)
+
+    if DIRECT_INCLUSION in paths:
+        listing.append(entry.group_id)
+        seen.add(entry.group_id)
+
+    for path in paths:
+        for descendant_id in path.groups:
+            if descendant_id in seen:
+                continue
+            descendant = test_plan.test_case_groups.get(descendant_id)
+            if _directly_lists_test(descendant, entry.test_id):
+                listing.append(descendant_id)
+                seen.add(descendant_id)
+
+    return listing
+
+
+def _compute_partial_updates(
+    partial_tests: list[NotApplicableTestCase],
     test_plan: TestPlan,
     updates: dict[str, list[str]],
     skipped: list[str],
 ) -> None:
-    """Compute exclude_devices for a partially-applicable test case."""
-    tc_def = test_plan.test_cases.get(entry.test_id)
-    if tc_def is None:
-        return
+    """Compute exclude_devices updates, merging multiple entries per test ID."""
+    na_devices_by_test: dict[str, list[str]] = {}
+    for entry in partial_tests:
+        devices = na_devices_by_test.setdefault(entry.test_id, [])
+        for device in entry.not_applicable_devices:
+            if device not in devices:
+                devices.append(device)
 
-    na_device_names = sorted(entry.not_applicable_devices.keys())
-    existing_excludes = (
-        tc_def.target.exclude_devices
-        if tc_def.target and tc_def.target.exclude_devices
-        else []
-    )
-    if set(na_device_names).issubset(set(existing_excludes)):
-        skipped.append(entry.test_id)
-        return
+    for test_id, na_device_names in na_devices_by_test.items():
+        tc_def = test_plan.test_cases.get(test_id)
+        if tc_def is None:
+            continue
 
-    merged = sorted(set(existing_excludes) | set(na_device_names))
-    updates[entry.test_id] = merged
+        existing_excludes = (
+            tc_def.target.exclude_devices
+            if tc_def.target and tc_def.target.exclude_devices
+            else []
+        )
+        if set(na_device_names).issubset(set(existing_excludes)):
+            if test_id not in skipped:
+                skipped.append(test_id)
+            continue
+
+        updates[test_id] = list(dict.fromkeys([*existing_excludes, *na_device_names]))
 
 
 def _find_orphaned_tests(
@@ -287,23 +419,49 @@ def _find_orphaned_tests(
     return sorted(set(test_plan.test_cases) - referenced)
 
 
+def _group_retains_test(
+    group_id: str,
+    group: TestCaseGroup,
+    test_id: str,
+    removed_by_group: dict[str, set[str]],
+    test_plan: TestPlan,
+) -> bool:
+    """Return whether ``group`` still includes ``test_id`` after pruning."""
+    if test_id in group.exclude_tests:
+        return False
+    for path in group.paths_for(test_id):
+        if path == DIRECT_INCLUSION:
+            if test_id not in removed_by_group.get(group_id, ()):
+                return True
+            continue
+        if any(
+            _directly_lists_test(test_plan.test_case_groups.get(descendant_id), test_id)
+            and test_id not in removed_by_group.get(descendant_id, ())
+            for descendant_id in path.groups
+        ):
+            return True
+    return False
+
+
 def _referenced_test_ids(
     exclude_from_groups: dict[str, list[str]],
     test_plan: TestPlan,
 ) -> set[str]:
-    """Return test IDs still active in at least one group.
+    """Return test IDs still active in at least one group after pruning.
 
     A group's ``tests`` is already flattened by the loader (it includes
     tests inherited through nested ``groups``). Tests in the group's
-    ``exclude_tests`` do not count as references. Nor do tests this run
-    prunes: they leave every group that lists them, and so every group
-    that inherits them too.
+    ``exclude_tests`` do not count as references, and tests removed from
+    a group (or from all direct-listing descendants that supply them) no
+    longer count as references in that group while remaining referenced
+    in other groups that keep them.
     """
-    pruned = {tid for tids in exclude_from_groups.values() for tid in tids}
+    removed_by_group = {gid: set(tids) for gid, tids in exclude_from_groups.items()}
     referenced: set[str] = set()
-    for group in test_plan.test_case_groups.values():
-        inactive = set(group.exclude_tests) | pruned
-        referenced.update(tid for tid in group.tests if tid not in inactive)
+    for group_id, group in test_plan.test_case_groups.items():
+        for tid in group.tests:
+            if _group_retains_test(group_id, group, tid, removed_by_group, test_plan):
+                referenced.add(tid)
     return referenced
 
 
