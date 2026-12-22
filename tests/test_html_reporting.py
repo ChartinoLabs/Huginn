@@ -290,6 +290,148 @@ def test_write_standard_html_report_handles_duplicate_test_ids_across_scenarios(
     assert "scenario-2 result" in second_detail
 
 
+def test_write_standard_html_report_sanitizes_xss_in_metadata_markdown(
+    tmp_path: Path,
+) -> None:
+    """Dangerous HTML tags and event handlers in metadata markdown are stripped."""
+    result = _build_run_result()
+    test_case = result.scenarios[0].phases[0].test_case_groups[0].test_cases[0]
+    test_case.metadata_sections = [
+        MetadataSection(
+            heading="Untrusted Content",
+            content=(
+                "Before payload.\n\n"
+                "<script>alert(1)</script>\n\n"
+                "<img src=x onerror=alert(1)>\n\n"
+                "<svg onload=alert(1)></svg>\n\n"
+                '<iframe src="https://evil.example"></iframe>\n\n'
+                '<a href="https://example.com" onclick="alert(1)">Safe text</a>\n\n'
+                "After payload."
+            ),
+        )
+    ]
+
+    dashboard_path = write_standard_html_report(
+        result=result,
+        reports_dir=tmp_path / "reports",
+        results_run_dir=tmp_path / "results" / "2026-Mar-07-12-00-00-testing",
+        test_case_result_paths={
+            "scenario-1::phase-1::group-a::test-1": "test-cases/test-1/result.json",
+            "scenario-1::phase-1::group-a::test-2": "test-cases/test-2/result.json",
+        },
+    )
+
+    detail = (dashboard_path.parent / "test-cases" / "test-1.html").read_text(
+        encoding="utf-8"
+    )
+    assert "Before payload." in detail
+    assert "After payload." in detail
+    assert "<script>alert(1)</script>" not in detail
+    assert "alert(1)" not in detail
+    assert "<img" not in detail
+    assert "onerror=" not in detail
+    assert "<svg" not in detail
+    assert "onload=" not in detail
+    assert "<iframe" not in detail
+    assert "https://evil.example" not in detail
+    assert 'onclick="alert(1)"' not in detail
+    assert 'href="https://example.com"' in detail
+    assert 'rel="noopener noreferrer"' in detail
+
+
+def test_write_standard_html_report_strips_dangerous_markdown_link_schemes(
+    tmp_path: Path,
+) -> None:
+    """Markdown links with javascript: or data: URI schemes do not emit hrefs."""
+    result = _build_run_result()
+    test_case = result.scenarios[0].phases[0].test_case_groups[0].test_cases[0]
+    test_case.metadata_sections = [
+        MetadataSection(
+            heading="Links",
+            content=(
+                "[click js](javascript:alert(1))\n\n"
+                "[click data](data:text/html,<script>alert(1)</script>)"
+            ),
+        )
+    ]
+
+    dashboard_path = write_standard_html_report(
+        result=result,
+        reports_dir=tmp_path / "reports",
+        results_run_dir=tmp_path / "results" / "2026-Mar-07-12-00-00-testing",
+        test_case_result_paths={
+            "scenario-1::phase-1::group-a::test-1": "test-cases/test-1/result.json",
+            "scenario-1::phase-1::group-a::test-2": "test-cases/test-2/result.json",
+        },
+    )
+
+    detail = (dashboard_path.parent / "test-cases" / "test-1.html").read_text(
+        encoding="utf-8"
+    )
+    assert "javascript:" not in detail
+    assert "data:text/html" not in detail
+    assert "alert(1)" not in detail
+    assert "click js" in detail
+    assert "click data" in detail
+
+
+def test_write_standard_html_report_preserves_safe_metadata_markdown(
+    tmp_path: Path,
+) -> None:
+    """Safe Markdown constructs continue to render in HTML detail reports."""
+    result = _build_run_result()
+    test_case = result.scenarios[0].phases[0].test_case_groups[0].test_cases[0]
+    test_case.metadata_sections = [
+        MetadataSection(
+            heading="Formatting",
+            content=(
+                "## Overview\n\n"
+                "Check **bold**, *italic*, and `inline` formatting.\n\n"
+                "- Parent item\n"
+                "  - Nested child item\n\n"
+                "```python\n"
+                'print("hello")\n'
+                "```\n\n"
+                "| Device | Status |\n"
+                "| --- | --- |\n"
+                "| leaf-1 | up |\n\n"
+                "See [docs](https://example.com/docs).\n"
+            ),
+        )
+    ]
+
+    dashboard_path = write_standard_html_report(
+        result=result,
+        reports_dir=tmp_path / "reports",
+        results_run_dir=tmp_path / "results" / "2026-Mar-07-12-00-00-testing",
+        test_case_result_paths={
+            "scenario-1::phase-1::group-a::test-1": "test-cases/test-1/result.json",
+            "scenario-1::phase-1::group-a::test-2": "test-cases/test-2/result.json",
+        },
+    )
+
+    detail = (dashboard_path.parent / "test-cases" / "test-1.html").read_text(
+        encoding="utf-8"
+    )
+    assert "<h2>Overview</h2>" in detail
+    assert "<strong>bold</strong>" in detail
+    assert "<em>italic</em>" in detail
+    assert "<code>inline</code>" in detail
+    assert "<ul>" in detail
+    assert "<li>Parent item" in detail
+    assert "<li>Nested child item</li>" in detail
+    assert '<pre><code class="language-python">print(&quot;hello&quot;)' in detail or (
+        '<pre><code class="language-python">print("hello")' in detail
+    )
+    assert "<table>" in detail
+    assert "<thead>" in detail
+    assert "<th>Device</th>" in detail
+    assert "<td>leaf-1</td>" in detail
+    assert '<a href="https://example.com/docs" rel="noopener noreferrer">docs</a>' in (
+        detail
+    )
+
+
 def _build_run_result() -> "RunResult":
     """Build a run result with enough detail for HTML rendering."""
     from huginn.models import RunResult

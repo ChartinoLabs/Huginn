@@ -7,6 +7,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+import nh3
 from jinja2 import Environment, Template
 from markdown import markdown
 
@@ -26,6 +27,54 @@ _STATUS_FILTER_GROUPS = (
     ("failed", "fail", ("failed", "errored", "lost_applicability", "blocked")),
     ("skipped", "skip", ("skipped", "not_applicable")),
 )
+_MARKDOWN_ALLOWED_TAGS: set[str] = {
+    "a",
+    "abbr",
+    "b",
+    "blockquote",
+    "br",
+    "code",
+    "dd",
+    "del",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "i",
+    "li",
+    "ol",
+    "p",
+    "pre",
+    "span",
+    "strong",
+    "sub",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+}
+_MARKDOWN_ALLOWED_ATTRIBUTES: dict[str, set[str]] = {
+    "a": {"href", "title"},
+    "abbr": {"title"},
+    "code": {"class"},
+    "pre": {"class"},
+    "td": {"align"},
+    "th": {"align"},
+}
+_MARKDOWN_ALLOWED_URL_SCHEMES: set[str] = {"http", "https", "mailto"}
+_MARKDOWN_CLEAN_CONTENT_TAGS: set[str] = {"script", "style"}
 
 
 @dataclass(frozen=True)
@@ -397,10 +446,18 @@ def _format_elapsed_ms(elapsed_ms: float | None) -> str | None:
 
 
 def _render_markdown(text: str) -> str:
-    """Render report markdown into safe HTML fragments."""
-    return markdown(
+    """Render report markdown into sanitized HTML fragments."""
+    rendered = markdown(
         _normalize_list_indentation(text),
         extensions=["extra", "fenced_code", "tables"],
+    )
+    return nh3.clean(
+        rendered,
+        tags=_MARKDOWN_ALLOWED_TAGS,
+        clean_content_tags=_MARKDOWN_CLEAN_CONTENT_TAGS,
+        attributes=_MARKDOWN_ALLOWED_ATTRIBUTES,
+        url_schemes=_MARKDOWN_ALLOWED_URL_SCHEMES,
+        link_rel="noopener noreferrer",
     )
 
 
