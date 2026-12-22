@@ -261,8 +261,10 @@ class TestParseApplicabilityFromRun:
         assert result.partial_tests == []
         assert result.full_tests == []
 
-    def test_deduplicates_test_ids_across_groups(self, tmp_path: Path) -> None:
-        """A test_id appearing in multiple groups is only processed once."""
+    def test_tracks_each_group_separately_and_deduplicates_within_group(
+        self, tmp_path: Path
+    ) -> None:
+        """Each (group_id, test_id) gets one entry; repeated phases aggregate."""
         run_dir = tmp_path / "run"
         run_dir.mkdir()
 
@@ -278,17 +280,237 @@ class TestParseApplicabilityFromRun:
             "test_id": "TC-1",
             "result_path": "test-cases/TC-1/result.json",
         }
-        groups = [
-            {"id": "group-a", "test_cases": [shared_test_case]},
-            {"id": "group-b", "test_cases": [shared_test_case]},
-        ]
-        run_json = _build_run_json(groups=groups)
+        run_json = {
+            "summary": {"status": "passed", "total": 0},
+            "mode": "learning",
+            "scenarios": [
+                {
+                    "id": "scenario-1",
+                    "name": "scenario-1",
+                    "status": "passed",
+                    "phases": [
+                        {
+                            "id": "phase-1",
+                            "name": "phase-1",
+                            "status": "passed",
+                            "test_case_groups": [
+                                {"id": "group-a", "test_cases": [shared_test_case]},
+                                {"id": "group-b", "test_cases": [shared_test_case]},
+                            ],
+                        },
+                        {
+                            "id": "phase-2",
+                            "name": "phase-2",
+                            "status": "passed",
+                            "test_case_groups": [
+                                {"id": "group-a", "test_cases": [shared_test_case]},
+                            ],
+                        },
+                    ],
+                },
+            ],
+        }
         run_json_path = _write_json(run_dir / "run.json", run_json)
 
         result = parse_applicability_from_run(run_json_path)
 
-        all_ids = [t.test_id for t in result.partial_tests + result.full_tests]
-        assert all_ids == ["TC-1"]
+        assert result.partial_tests == []
+        assert [(t.group_id, t.test_id) for t in result.full_tests] == [
+            ("group-a", "TC-1"),
+            ("group-b", "TC-1"),
+        ]
+
+    def test_device_applicable_in_later_phase_of_same_group_is_kept(
+        self, tmp_path: Path
+    ) -> None:
+        """A device applicable in one phase of a group is not N/A for that group."""
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+
+        _write_json(
+            run_dir / "p1" / "TC-1.json",
+            {
+                "command_executions": [{"device": "dev-1", "command": "show bgp"}],
+                "not_applicable_devices": {"dev-1": "No BGP"},
+            },
+        )
+        _write_json(
+            run_dir / "p2" / "TC-1.json",
+            {
+                "command_executions": [{"device": "dev-1", "command": "show bgp"}],
+                "not_applicable_devices": {},
+            },
+        )
+        run_json = {
+            "summary": {"status": "passed", "total": 0},
+            "mode": "learning",
+            "scenarios": [
+                {
+                    "id": "scenario-1",
+                    "name": "scenario-1",
+                    "status": "passed",
+                    "phases": [
+                        {
+                            "id": "phase-1",
+                            "name": "phase-1",
+                            "status": "passed",
+                            "test_case_groups": [
+                                {
+                                    "id": "group-a",
+                                    "test_cases": [
+                                        {
+                                            "test_id": "TC-1",
+                                            "result_path": "p1/TC-1.json",
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                        {
+                            "id": "phase-2",
+                            "name": "phase-2",
+                            "status": "passed",
+                            "test_case_groups": [
+                                {
+                                    "id": "group-a",
+                                    "test_cases": [
+                                        {
+                                            "test_id": "TC-1",
+                                            "result_path": "p2/TC-1.json",
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                    ],
+                },
+            ],
+        }
+        run_json_path = _write_json(run_dir / "run.json", run_json)
+
+        result = parse_applicability_from_run(run_json_path)
+
+        assert result.partial_tests == []
+        assert result.full_tests == []
+
+    @pytest.mark.parametrize(
+        "group_order",
+        [
+            ("group-routers", "group-switches"),
+            ("group-switches", "group-routers"),
+        ],
+    )
+    def test_multi_group_pass_and_full_na_scopes_to_na_group(
+        self, tmp_path: Path, group_order: tuple[str, str]
+    ) -> None:
+        """TC-BGP passing in routers and 100% N/A in switches scopes to switches."""
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+
+        _write_json(
+            run_dir / "routers" / "TC-BGP.json",
+            {
+                "command_executions": [
+                    {"device": "router-1", "command": "show bgp"},
+                    {"device": "router-2", "command": "show bgp"},
+                ],
+                "not_applicable_devices": {},
+            },
+        )
+        _write_json(
+            run_dir / "switches" / "TC-BGP.json",
+            {
+                "command_executions": [
+                    {"device": "switch-1", "command": "show bgp"},
+                ],
+                "not_applicable_devices": {"switch-1": "No BGP configured"},
+            },
+        )
+        group_entries = {
+            "group-routers": {
+                "id": "group-routers",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "routers/TC-BGP.json"}
+                ],
+            },
+            "group-switches": {
+                "id": "group-switches",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "switches/TC-BGP.json"}
+                ],
+            },
+        }
+        run_json = _build_run_json(groups=[group_entries[g] for g in group_order])
+        run_json_path = _write_json(run_dir / "run.json", run_json)
+
+        result = parse_applicability_from_run(run_json_path)
+
+        assert result.partial_tests == []
+        assert len(result.full_tests) == 1
+        assert result.full_tests[0].test_id == "TC-BGP"
+        assert result.full_tests[0].group_id == "group-switches"
+        assert result.full_tests[0].not_applicable_devices == {
+            "switch-1": "No BGP configured"
+        }
+
+    def test_multi_group_partial_na_merges_devices_and_excludes_applicable(
+        self, tmp_path: Path
+    ) -> None:
+        """Partial N/A devices merge across groups; applicable devices stay out."""
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+
+        _write_json(
+            run_dir / "group-a" / "TC-BGP.json",
+            {
+                "command_executions": [
+                    {"device": "router-1", "command": "show bgp"},
+                    {"device": "router-2", "command": "show bgp"},
+                    {"device": "switch1", "command": "show bgp"},
+                ],
+                "not_applicable_devices": {
+                    "switch1": "No BGP",
+                    "router-2": "Temporarily unavailable",
+                },
+            },
+        )
+        _write_json(
+            run_dir / "group-b" / "TC-BGP.json",
+            {
+                "command_executions": [
+                    {"device": "router-2", "command": "show bgp"},
+                    {"device": "switch2", "command": "show bgp"},
+                ],
+                "not_applicable_devices": {"switch2": "No BGP"},
+            },
+        )
+        groups = [
+            {
+                "id": "group-a",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "group-a/TC-BGP.json"}
+                ],
+            },
+            {
+                "id": "group-b",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "group-b/TC-BGP.json"}
+                ],
+            },
+        ]
+        run_json_path = _write_json(
+            run_dir / "run.json", _build_run_json(groups=groups)
+        )
+
+        result = parse_applicability_from_run(run_json_path)
+
+        assert result.full_tests == []
+        assert len(result.partial_tests) == 1
+        entry = result.partial_tests[0]
+        assert entry.test_id == "TC-BGP"
+        assert list(entry.not_applicable_devices.keys()) == ["switch1", "switch2"]
+        assert "router-2" not in entry.not_applicable_devices
+        assert entry.applicable_devices == ["router-1", "router-2"]
 
 
 # ===========================================================================
@@ -588,6 +810,271 @@ class TestComputePrunePlan:
         )
 
         assert result.orphaned_test_cases == ["TC-2"]
+
+    @pytest.mark.parametrize(
+        "group_order",
+        [
+            ("group-routers", "group-switches"),
+            ("group-switches", "group-routers"),
+        ],
+    )
+    def test_multi_group_full_na_only_prunes_na_group_and_keeps_passing_group(
+        self, tmp_path: Path, group_order: tuple[str, str]
+    ) -> None:
+        """TC-BGP passing in routers and 100% N/A in switches is kept in routers."""
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        _write_json(
+            run_dir / "routers" / "TC-BGP.json",
+            {
+                "command_executions": [{"device": "router-1", "command": "show bgp"}],
+                "not_applicable_devices": {},
+            },
+        )
+        _write_json(
+            run_dir / "switches" / "TC-BGP.json",
+            {
+                "command_executions": [{"device": "switch-1", "command": "show bgp"}],
+                "not_applicable_devices": {"switch-1": "No BGP"},
+            },
+        )
+        group_entries = {
+            "group-routers": {
+                "id": "group-routers",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "routers/TC-BGP.json"}
+                ],
+            },
+            "group-switches": {
+                "id": "group-switches",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "switches/TC-BGP.json"}
+                ],
+            },
+        }
+        run_json_path = _write_json(
+            run_dir / "run.json",
+            _build_run_json(groups=[group_entries[g] for g in group_order]),
+        )
+        plan = _build_test_plan(
+            test_cases={
+                "TC-BGP": TestCaseDefinition(
+                    test_id="TC-BGP", title="Check BGP", job="jobs/bgp.py"
+                ),
+                "TC-INTF": TestCaseDefinition(
+                    test_id="TC-INTF", title="Check Intf", job="jobs/intf.py"
+                ),
+            },
+            groups={
+                "group-routers": TestCaseGroup(
+                    identifier="group-routers", tests=["TC-BGP", "TC-INTF"]
+                ),
+                "group-switches": TestCaseGroup(
+                    identifier="group-switches", tests=["TC-BGP", "TC-INTF"]
+                ),
+            },
+        )
+
+        prune_input = parse_applicability_from_run(run_json_path)
+        result = compute_prune_plan(prune_input, plan, remove_orphans=True)
+
+        assert result.exclude_devices_updates == {}
+        assert result.exclude_from_groups == {"group-switches": ["TC-BGP"]}
+        assert result.orphaned_test_cases == []
+
+    def test_multi_group_partial_na_merges_exclude_devices_preserving_order(
+        self, tmp_path: Path
+    ) -> None:
+        """Partial N/A in group-a (switch1) and group-b (switch2) excludes both."""
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        _write_json(
+            run_dir / "group-a" / "TC-BGP.json",
+            {
+                "command_executions": [
+                    {"device": "router-1", "command": "show bgp"},
+                    {"device": "switch1", "command": "show bgp"},
+                ],
+                "not_applicable_devices": {"switch1": "No BGP"},
+            },
+        )
+        _write_json(
+            run_dir / "group-b" / "TC-BGP.json",
+            {
+                "command_executions": [
+                    {"device": "router-2", "command": "show bgp"},
+                    {"device": "switch2", "command": "show bgp"},
+                ],
+                "not_applicable_devices": {"switch2": "No BGP"},
+            },
+        )
+        groups_payload = [
+            {
+                "id": "group-a",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "group-a/TC-BGP.json"}
+                ],
+            },
+            {
+                "id": "group-b",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "group-b/TC-BGP.json"}
+                ],
+            },
+        ]
+        run_json_path = _write_json(
+            run_dir / "run.json", _build_run_json(groups=groups_payload)
+        )
+        plan = _build_test_plan(
+            test_cases={
+                "TC-BGP": TestCaseDefinition(
+                    test_id="TC-BGP", title="Check BGP", job="jobs/bgp.py"
+                ),
+            },
+            groups={
+                "group-a": TestCaseGroup(identifier="group-a", tests=["TC-BGP"]),
+                "group-b": TestCaseGroup(identifier="group-b", tests=["TC-BGP"]),
+            },
+        )
+
+        prune_input = parse_applicability_from_run(run_json_path)
+        result = compute_prune_plan(prune_input, plan, remove_orphans=True)
+
+        assert result.exclude_devices_updates == {"TC-BGP": ["switch1", "switch2"]}
+        assert result.exclude_from_groups == {}
+        assert result.orphaned_test_cases == []
+
+        # Also verify compute_prune_plan merges separate partial entries directly.
+        manual_input = PruneInput(
+            partial_tests=[
+                NotApplicableTestCase(
+                    test_id="TC-BGP",
+                    group_id="group-a",
+                    scenario_id="scenario-1",
+                    not_applicable_devices={"switch2": "No BGP"},
+                    applicable_devices=["router-1"],
+                ),
+                NotApplicableTestCase(
+                    test_id="TC-BGP",
+                    group_id="group-b",
+                    scenario_id="scenario-1",
+                    not_applicable_devices={"switch1": "No BGP", "switch2": "No BGP"},
+                    applicable_devices=["router-2"],
+                ),
+            ],
+            full_tests=[],
+        )
+        manual_result = compute_prune_plan(manual_input, plan)
+        assert manual_result.exclude_devices_updates == {
+            "TC-BGP": ["switch2", "switch1"]
+        }
+
+    def test_multi_group_full_na_in_all_groups_removes_from_both_and_orphans(
+        self, tmp_path: Path
+    ) -> None:
+        """TC-BGP 100% N/A in both groups is removed from both and orphaned."""
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        _write_json(
+            run_dir / "switches" / "TC-BGP.json",
+            {
+                "command_executions": [],
+                "not_applicable_devices": {"switch-1": "No BGP"},
+            },
+        )
+        _write_json(
+            run_dir / "firewalls" / "TC-BGP.json",
+            {
+                "command_executions": [],
+                "not_applicable_devices": {"fw-1": "No BGP"},
+            },
+        )
+        groups_payload = [
+            {
+                "id": "group-switches",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "switches/TC-BGP.json"}
+                ],
+            },
+            {
+                "id": "group-firewalls",
+                "test_cases": [
+                    {"test_id": "TC-BGP", "result_path": "firewalls/TC-BGP.json"}
+                ],
+            },
+        ]
+        run_json_path = _write_json(
+            run_dir / "run.json", _build_run_json(groups=groups_payload)
+        )
+        plan = _build_test_plan(
+            test_cases={
+                "TC-BGP": TestCaseDefinition(
+                    test_id="TC-BGP", title="Check BGP", job="jobs/bgp.py"
+                ),
+                "TC-BASE": TestCaseDefinition(
+                    test_id="TC-BASE", title="Check Base", job="jobs/base.py"
+                ),
+            },
+            groups={
+                "group-switches": TestCaseGroup(
+                    identifier="group-switches", tests=["TC-BGP", "TC-BASE"]
+                ),
+                "group-firewalls": TestCaseGroup(
+                    identifier="group-firewalls", tests=["TC-BGP", "TC-BASE"]
+                ),
+            },
+        )
+
+        prune_input = parse_applicability_from_run(run_json_path)
+        result = compute_prune_plan(prune_input, plan, remove_orphans=True)
+
+        assert result.exclude_from_groups == {
+            "group-switches": ["TC-BGP"],
+            "group-firewalls": ["TC-BGP"],
+        }
+        assert result.orphaned_test_cases == ["TC-BGP"]
+
+    def test_nested_group_full_na_scopes_only_under_na_group(
+        self, tmp_path: Path
+    ) -> None:
+        """Full N/A on a composite removes only its descendant, not sibling groups."""
+        plan_path = tmp_path / "test_plan.yaml"
+        plan_path.write_text(
+            "test_cases:\n"
+            "  TC-BGP: {title: Check BGP, job: jobs/bgp.py}\n"
+            "  TC-INTF: {title: Check Intf, job: jobs/intf.py}\n"
+            "test_case_groups:\n"
+            "  leaf-switches:\n"
+            "    tests: [TC-BGP, TC-INTF]\n"
+            "  composite-switches:\n"
+            "    groups: [leaf-switches]\n"
+            "  group-routers:\n"
+            "    tests: [TC-BGP]\n"
+            "scenarios:\n"
+            "  scenario-1:\n"
+            "    phases:\n"
+            "      phase-1:\n"
+            "        test_case_groups: [composite-switches, group-routers]\n",
+            encoding="utf-8",
+        )
+        plan = load_test_plan(plan_path)
+        prune_input = PruneInput(
+            partial_tests=[],
+            full_tests=[
+                NotApplicableTestCase(
+                    test_id="TC-BGP",
+                    group_id="composite-switches",
+                    scenario_id="scenario-1",
+                    not_applicable_devices={"switch-1": "No BGP"},
+                    applicable_devices=[],
+                ),
+            ],
+        )
+
+        result = compute_prune_plan(prune_input, plan, remove_orphans=True)
+
+        assert result.exclude_from_groups == {"leaf-switches": ["TC-BGP"]}
+        assert result.orphaned_test_cases == []
 
 
 _NESTED_PLAN_YAML = """\
@@ -1294,3 +1781,61 @@ def test_remove_orphans_finds_test_pruned_from_nested_group(tmp_path: Path) -> N
     plan = load_test_plan(plan_dir)
     assert "VRF-1" not in plan.test_cases
     assert plan.test_case_groups["catalog-import"].tests == ["VRF-2"]
+
+
+def test_cli_prune_multi_group_preserves_passing_group_with_remove_orphans(
+    tmp_path: Path,
+) -> None:
+    """End-to-end prune removes TC-BGP only from switches and keeps routers intact."""
+    plan_path = tmp_path / "test_plan.yaml"
+    plan_path.write_text(
+        "test_cases:\n"
+        "  TC-BGP: {title: Check BGP, job: jobs/bgp.py}\n"
+        "  TC-INTF: {title: Check Intf, job: jobs/intf.py}\n"
+        "test_case_groups:\n"
+        "  group-routers:\n"
+        "    tests: [TC-BGP, TC-INTF]\n"
+        "  group-switches:\n"
+        "    tests: [TC-BGP, TC-INTF]\n"
+        "scenarios:\n"
+        "  scenario-1:\n"
+        "    phases:\n"
+        "      phase-1:\n"
+        "        test_case_groups: [group-switches, group-routers]\n",
+        encoding="utf-8",
+    )
+    run_dir = tmp_path / "results" / "2026-Apr-30-14-22-01-learning"
+    _write_json(
+        run_dir / "switches" / "TC-BGP.json",
+        {
+            "command_executions": [{"device": "switch-1", "command": "show bgp"}],
+            "not_applicable_devices": {"switch-1": "No BGP"},
+        },
+    )
+    _write_json(
+        run_dir / "routers" / "TC-BGP.json",
+        {
+            "command_executions": [{"device": "router-1", "command": "show bgp"}],
+            "not_applicable_devices": {},
+        },
+    )
+    groups = [
+        {
+            "id": "group-switches",
+            "test_cases": [
+                {"test_id": "TC-BGP", "result_path": "switches/TC-BGP.json"}
+            ],
+        },
+        {
+            "id": "group-routers",
+            "test_cases": [{"test_id": "TC-BGP", "result_path": "routers/TC-BGP.json"}],
+        },
+    ]
+    _write_json(run_dir / "run.json", _build_run_json(groups=groups))
+
+    _invoke_prune(tmp_path, plan_path, "--remove-orphans")
+
+    plan = load_test_plan(plan_path)
+    assert "TC-BGP" in plan.test_cases
+    assert plan.test_case_groups["group-routers"].tests == ["TC-BGP", "TC-INTF"]
+    assert plan.test_case_groups["group-switches"].tests == ["TC-INTF"]
