@@ -2,10 +2,11 @@
 
 import asyncio
 import errno
+import gc
 import logging
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -682,7 +683,9 @@ async def test_show_retries_scrapli_loss_once() -> None:
     with patch("huginn.brokers.ssh.AsyncScrapli", side_effect=[first, second]):
         await runtime.connect_targets([device], {"ssh"})
         result = await runtime.execute(device, command)
-        assert await runtime.execute(device, command) is result
+        cached_result = await runtime.execute(device, command)
+        assert cached_result.output == result.output
+        assert cached_result.cached is True
         await runtime.disconnect_targets()
 
     assert result.output == "ok"
@@ -970,3 +973,568 @@ async def test_netmiko_unrelated_oserror_does_not_probe_or_retry() -> None:
         driver.send_command.assert_called_once()
         connect.assert_called_once()
         await runtime.disconnect_targets()
+
+
+@dataclass
+class _GatedFakeBroker(_FakeBroker):
+    """Fake broker that pauses operations behind per-call events."""
+
+    connect_started: list[asyncio.Event] = field(default_factory=list)
+    connect_releases: list[asyncio.Event] = field(default_factory=list)
+    connect_errors: list[Exception | None] = field(default_factory=list)
+    execute_started: list[asyncio.Event] = field(default_factory=list)
+    execute_releases: list[asyncio.Event] = field(default_factory=list)
+    execute_results: list[CommandResult | Exception] = field(default_factory=list)
+    get_started: list[asyncio.Event] = field(default_factory=list)
+    get_releases: list[asyncio.Event] = field(default_factory=list)
+    get_results: list[CommandResult | Exception] = field(default_factory=list)
+
+    async def connect(self, config: ConnectionConfig) -> ConnectionHandle:
+        idx = self.connect_calls
+        self.connect_calls += 1
+        if idx < len(self.connect_started):
+            self.connect_started[idx].set()
+        if idx < len(self.connect_releases):
+            await self.connect_releases[idx].wait()
+        if idx < len(self.connect_errors):
+            error = self.connect_errors[idx]
+            if error is not None:
+                raise error
+        return ConnectionHandle(
+            broker_id=self.broker_name,
+            device_name=config.device_name,
+            connection_type=self.broker_name,
+            state=ConnectionState.CONNECTED,
+        )
+
+    async def execute(self, handle: ConnectionHandle, command: str) -> CommandResult:
+        idx = self.execute_calls
+        self.execute_calls += 1
+        if idx < len(self.execute_started):
+            self.execute_started[idx].set()
+        if idx < len(self.execute_releases):
+            await self.execute_releases[idx].wait()
+        if idx < len(self.execute_results):
+            outcome = self.execute_results[idx]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        return CommandResult(output=f"{self.broker_name}:execute:{command}:{idx + 1}")
+
+    async def get(
+        self,
+        handle: ConnectionHandle,
+        path: str,
+        **kwargs: object,
+    ) -> CommandResult:
+        idx = self.get_calls
+        self.get_calls += 1
+        if idx < len(self.get_started):
+            self.get_started[idx].set()
+        if idx < len(self.get_releases):
+            await self.get_releases[idx].wait()
+        if idx < len(self.get_results):
+            outcome = self.get_results[idx]
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        return CommandResult(output=f"{self.broker_name}:get:{path}:{idx + 1}")
+
+
+@pytest.mark.asyncio
+async def test_caller_cancel_does_not_poison_or_cancel_sibling_execute() -> None:
+    """Cancelling one execute waiter leaves siblings and future calls healthy."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        execute_started=[started],
+        execute_releases=[release],
+        execute_results=[CommandResult(output="v1")],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    caller_one = asyncio.create_task(runtime.execute(device, "show version"))
+    await started.wait()
+    caller_two = asyncio.create_task(runtime.execute(device, "show version"))
+    await asyncio.sleep(0)
+
+    caller_one.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller_one
+
+    assert not caller_two.done()
+    release.set()
+    second = await caller_two
+
+    assert second.output == "v1"
+    assert ssh_fake.execute_calls == 1
+    assert runtime._inflight_commands == {}
+
+    third = await runtime.execute(device, "show version")
+    assert third.output == "v1"
+    assert third.cached is True
+    assert ssh_fake.execute_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_underlying_execute_task_cancel_cleans_inflight() -> None:
+    """Cancelling the shared in-flight execute task does not poison the key."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        execute_started=[started],
+        execute_releases=[release],
+        execute_results=[CommandResult(output="never"), CommandResult(output="ok")],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    caller = asyncio.create_task(runtime.execute(device, "show version"))
+    await started.wait()
+    (inflight_task,) = runtime._inflight_commands.values()
+    inflight_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    assert runtime._inflight_commands == {}
+
+    result = await runtime.execute(device, "show version")
+    assert result.output == "ok"
+    assert ssh_fake.execute_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_detached_failed_execute_logs_no_unhandled_exception() -> None:
+    """A shielded execute task failing with no waiters leaves no loop errors."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        execute_started=[started],
+        execute_releases=[release],
+        execute_results=[CommandError("boom"), CommandResult(output="recovered")],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    try:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                runtime.execute(device, "show version"), timeout=0.01
+            )
+        await started.wait()
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gc.collect()
+    finally:
+        loop.set_exception_handler(previous_handler)
+
+    assert unhandled == []
+    assert runtime._inflight_commands == {}
+
+    result = await runtime.execute(device, "show version")
+    assert result.output == "recovered"
+    assert ssh_fake.execute_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_caller_cancel_does_not_poison_or_cancel_sibling_connect() -> None:
+    """Cancelling one connect waiter leaves siblings and future connects healthy."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        connect_started=[started],
+        connect_releases=[release],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+
+    caller_one = asyncio.create_task(
+        runtime.connect_targets([device], {BrokerType.SSH})
+    )
+    await started.wait()
+    caller_two = asyncio.create_task(
+        runtime.connect_targets([device], {BrokerType.SSH})
+    )
+    await asyncio.sleep(0)
+
+    caller_one.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller_one
+
+    assert not caller_two.done()
+    release.set()
+    await caller_two
+
+    assert ssh_fake.connect_calls == 1
+    assert runtime._inflight_connections == {}
+    result = await runtime.execute(device, "show version")
+    assert result.output == "ssh:execute:show version:1"
+
+
+@pytest.mark.asyncio
+async def test_underlying_connect_task_cancel_cleans_inflight() -> None:
+    """Cancelling the shared connect task cleans up _inflight_connections."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        connect_started=[started],
+        connect_releases=[release],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+
+    caller = asyncio.create_task(runtime.connect_targets([device], {BrokerType.SSH}))
+    await started.wait()
+    (inflight_task,) = runtime._inflight_connections.values()
+    inflight_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    assert runtime._inflight_connections == {}
+
+    await runtime.connect_targets([device], {BrokerType.SSH})
+    assert ssh_fake.connect_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_detached_failed_connect_logs_no_unhandled_exception() -> None:
+    """A shielded connect task failing with no waiters leaves no loop errors."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        connect_started=[started],
+        connect_releases=[release],
+        connect_errors=[BrokerConnectionError("unreachable"), None],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    try:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                runtime.connect_targets([device], {BrokerType.SSH}), timeout=0.01
+            )
+        await started.wait()
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gc.collect()
+    finally:
+        loop.set_exception_handler(previous_handler)
+
+    assert unhandled == []
+    assert runtime._inflight_connections == {}
+
+    await runtime.connect_targets([device], {BrokerType.SSH})
+    assert ssh_fake.connect_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_bust_cache_while_inflight_starts_fresh_without_stale_overwrite() -> None:
+    """bust_cache=True starts a new task and older completion cannot clobber it."""
+    started_one, started_two = asyncio.Event(), asyncio.Event()
+    release_one, release_two = asyncio.Event(), asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        execute_started=[started_one, started_two],
+        execute_releases=[release_one, release_two],
+        execute_results=[CommandResult(output="stale"), CommandResult(output="fresh")],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    caller_one = asyncio.create_task(runtime.execute(device, "show version"))
+    await started_one.wait()
+    (task_one,) = runtime._inflight_commands.values()
+
+    caller_two = asyncio.create_task(
+        runtime.execute(device, "show version", bust_cache=True)
+    )
+    await asyncio.sleep(0)
+    (task_two,) = runtime._inflight_commands.values()
+    assert task_two is not task_one
+
+    caller_three = asyncio.create_task(runtime.execute(device, "show version"))
+    await asyncio.sleep(0)
+
+    release_one.set()
+    stale = await caller_one
+    assert stale.output == "stale"
+
+    await started_two.wait()
+    assert list(runtime._inflight_commands.values()) == [task_two]
+    assert runtime._command_cache == {}
+
+    release_two.set()
+    fresh_two, fresh_three = await asyncio.gather(caller_two, caller_three)
+    assert fresh_two.output == "fresh"
+    assert fresh_three.output == "fresh"
+    assert ssh_fake.execute_calls == 2
+
+    cached = await runtime.execute(device, "show version")
+    assert cached.output == "fresh"
+    assert cached.cached is True
+    assert ssh_fake.execute_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_older_inflight_finishing_after_busted_task_does_not_clobber_cache() -> (
+    None
+):
+    """An older detached task finishing last cannot overwrite the newer cache entry."""
+    started_one, started_two = asyncio.Event(), asyncio.Event()
+    release_one, release_two = asyncio.Event(), asyncio.Event()
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker("ssh"),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    calls = 0
+
+    async def fake_run_operation(
+        operation: object,
+        *,
+        lock_key: tuple[str, str],
+        retry_on_loss: bool = False,
+    ) -> CommandResult:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started_one.set()
+            await release_one.wait()
+            return CommandResult(output="stale")
+        started_two.set()
+        await release_two.wait()
+        return CommandResult(output="fresh")
+
+    with patch.object(runtime, "_run_operation", side_effect=fake_run_operation):
+        caller_one = asyncio.create_task(runtime.execute(device, "show version"))
+        await started_one.wait()
+
+        caller_two = asyncio.create_task(
+            runtime.execute(device, "show version", bust_cache=True)
+        )
+        await started_two.wait()
+
+        release_two.set()
+        assert (await caller_two).output == "fresh"
+
+        release_one.set()
+        assert (await caller_one).output == "stale"
+
+    cached = await runtime.execute(device, "show version")
+    assert cached.output == "fresh"
+    assert cached.cached is True
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalidation",
+    ["clear_cache", "invalidate_execute_cache"],
+)
+async def test_invalidate_execute_while_inflight_prevents_stale_population(
+    invalidation: str,
+) -> None:
+    """Invalidating during an in-flight execute prevents stale cache writes."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        execute_started=[started],
+        execute_releases=[release],
+        execute_results=[CommandResult(output="stale"), CommandResult(output="fresh")],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    caller = asyncio.create_task(runtime.execute(device, "show version"))
+    await started.wait()
+
+    if invalidation == "clear_cache":
+        runtime.clear_cache()
+    else:
+        runtime.invalidate_execute_cache(target=device, command="show version")
+
+    release.set()
+    first = await caller
+    assert first.output == "stale"
+    assert runtime._command_cache == {}
+
+    second = await runtime.execute(device, "show version")
+    assert second.output == "fresh"
+    assert second.cached is False
+    assert ssh_fake.execute_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_invalidate_get_while_inflight_prevents_stale_population() -> None:
+    """Invalidating during an in-flight get prevents stale cache writes."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    netconf_fake = _GatedFakeBroker(
+        "netconf",
+        get_started=[started],
+        get_releases=[release],
+        get_results=[CommandResult(output="stale"), CommandResult(output="fresh")],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.NETCONF},
+        netconf_broker=_fake_broker_instance(netconf_fake),
+    )
+    device = _device(protocol="netconf")
+    await runtime.connect_targets([device], {BrokerType.NETCONF})
+
+    caller = asyncio.create_task(
+        runtime.get(device, "/interfaces", datastore="running")
+    )
+    await started.wait()
+
+    runtime.invalidate_get_cache(
+        target=device,
+        path="/interfaces",
+        datastore="running",
+    )
+
+    release.set()
+    first = await caller
+    assert first.output == "stale"
+    assert runtime._command_cache == {}
+
+    second = await runtime.get(device, "/interfaces", datastore="running")
+    assert second.output == "fresh"
+    assert second.cached is False
+    assert netconf_fake.get_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_cache_hits_return_cached_true_and_isolated_copies() -> None:
+    """Cache hits return cached=True and isolate mutable structured payloads."""
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        execute_results=[
+            CommandResult(
+                output="show version output",
+                structured={"version": "1.0", "items": ["a"]},
+                elapsed_ms=12.5,
+                cached=False,
+            )
+        ],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    first = await runtime.execute(device, "show version")
+    assert first.cached is False
+    assert first.structured == {"version": "1.0", "items": ["a"]}
+    first.structured["version"] = "mutated-by-first"
+    first.structured["items"].append("x")
+
+    second = await runtime.execute(device, "show version")
+    assert second is not first
+    assert second.cached is True
+    assert second.output == "show version output"
+    assert second.elapsed_ms == 12.5
+    assert second.structured == {"version": "1.0", "items": ["a"]}
+    second.structured["version"] = "mutated-by-second"
+    second.structured["items"].append("y")
+
+    third = await runtime.execute(device, "show version")
+    assert third is not second
+    assert third.cached is True
+    assert third.structured == {"version": "1.0", "items": ["a"]}
+    assert ssh_fake.execute_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_coalesced_waiters_receive_isolated_copies() -> None:
+    """Concurrent callers sharing one in-flight execute do not share mutable dicts."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    ssh_fake = _GatedFakeBroker(
+        "ssh",
+        execute_started=[started],
+        execute_releases=[release],
+        execute_results=[
+            CommandResult(
+                output="ok",
+                structured={"nested": ["orig"]},
+                elapsed_ms=5.0,
+            )
+        ],
+    )
+    runtime = RuntimeBroker(
+        required_brokers={BrokerType.SSH},
+        ssh_broker=_fake_broker_instance(ssh_fake),
+    )
+    device = _device(protocol="ssh")
+    await runtime.connect_targets([device], {BrokerType.SSH})
+
+    caller_one = asyncio.create_task(runtime.execute(device, "show version"))
+    await started.wait()
+    caller_two = asyncio.create_task(runtime.execute(device, "show version"))
+    await asyncio.sleep(0)
+    release.set()
+
+    first, second = await asyncio.gather(caller_one, caller_two)
+    assert first is not second
+    assert first.structured is not None
+    first.structured["nested"].append("mutated")
+
+    assert second.structured == {"nested": ["orig"]}
+    cached = await runtime.execute(device, "show version")
+    assert cached.cached is True
+    assert cached.structured == {"nested": ["orig"]}

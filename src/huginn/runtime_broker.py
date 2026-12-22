@@ -1,11 +1,12 @@
 """Runtime broker abstraction for protocol-aware target operations."""
 
 import asyncio
+import copy
 import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal, TypeVar, cast
 
 from huginn.brokers import (
     ConnectionBrokerProtocolV1,
@@ -25,8 +26,25 @@ _CacheOperation = Literal["execute", "get"]
 _CacheKwargs = tuple[tuple[str, str], ...]
 _CacheKey = tuple[_CacheOperation, str, str, str, _CacheKwargs]
 _Operation = Callable[[ConnectionHandle], Awaitable[CommandResult]]
+_TaskResult = TypeVar("_TaskResult")
 
 logger = logging.getLogger(__name__)
+
+
+def _consume_task_exception(task: asyncio.Task[_TaskResult]) -> None:
+    """Retrieve exceptions from detached tasks to avoid unhandled warnings."""
+    if not task.cancelled():
+        task.exception()
+
+
+def _copy_command_result(result: CommandResult, *, cached: bool) -> CommandResult:
+    """Return an isolated copy of a command result with the requested cache flag."""
+    return CommandResult(
+        output=result.output,
+        structured=copy.deepcopy(result.structured),
+        elapsed_ms=result.elapsed_ms,
+        cached=cached,
+    )
 
 
 _UNEXPECTED_KWARG = re.compile(r"unexpected keyword argument '([^']+)'")
@@ -243,17 +261,38 @@ class RuntimeBroker:
 
         task = self._inflight_connections.get(handle_key)
         if task is None:
-            task = asyncio.create_task(self._open_connection(device, broker_key))
-            self._inflight_connections[handle_key] = task
+            task = self._start_inflight_connection(handle_key, device, broker_key)
 
-        try:
-            handle = await task
-        except Exception:
-            self._inflight_connections.pop(handle_key, None)
-            raise
+        await asyncio.shield(task)
 
-        self._handles.setdefault(handle_key, handle)
-        self._inflight_connections.pop(handle_key, None)
+    def _start_inflight_connection(
+        self,
+        handle_key: tuple[str, str],
+        device: Device,
+        broker_key: str,
+    ) -> asyncio.Task[ConnectionHandle]:
+        """Start and register a single-flight connection task."""
+
+        async def _connect() -> ConnectionHandle:
+            current = asyncio.current_task()
+            try:
+                handle = await self._open_connection(device, broker_key)
+                if self._inflight_connections.get(handle_key) is current:
+                    self._handles.setdefault(handle_key, handle)
+                return handle
+            finally:
+                if self._inflight_connections.get(handle_key) is current:
+                    self._inflight_connections.pop(handle_key, None)
+
+        def _on_done(done_task: asyncio.Task[ConnectionHandle]) -> None:
+            if self._inflight_connections.get(handle_key) is done_task:
+                self._inflight_connections.pop(handle_key, None)
+            _consume_task_exception(done_task)
+
+        task = asyncio.create_task(_connect())
+        self._inflight_connections[handle_key] = task
+        task.add_done_callback(_on_done)
+        return task
 
     async def _open_connection(
         self,
@@ -423,6 +462,7 @@ class RuntimeBroker:
     def clear_cache(self) -> None:
         """Clear all cached command responses for the active run."""
         self._command_cache.clear()
+        self._inflight_commands.clear()
 
     def invalidate_execute_cache(
         self,
@@ -441,6 +481,7 @@ class RuntimeBroker:
             kwargs={},
         )
         self._command_cache.pop(cache_key, None)
+        self._inflight_commands.pop(cache_key, None)
 
     def invalidate_get_cache(
         self,
@@ -460,6 +501,7 @@ class RuntimeBroker:
             kwargs=kwargs,
         )
         self._command_cache.pop(cache_key, None)
+        self._inflight_commands.pop(cache_key, None)
 
     def for_protocol(
         self,
@@ -526,36 +568,63 @@ class RuntimeBroker:
         retry_on_loss: bool,
     ) -> CommandResult:
         """Execute an operation with cache and single-flight semantics."""
+        if bust_cache:
+            self._command_cache.pop(cache_key, None)
+            self._inflight_commands.pop(cache_key, None)
 
-        async def run() -> CommandResult:
+        if not use_cache:
             return await self._run_operation(
                 operation, lock_key=lock_key, retry_on_loss=retry_on_loss
             )
 
-        if bust_cache:
-            self._command_cache.pop(cache_key, None)
-
-        if not use_cache:
-            return await run()
-
         cached = self._command_cache.get(cache_key)
         if cached is not None:
-            return cached
+            return _copy_command_result(cached, cached=True)
 
         task = self._inflight_commands.get(cache_key)
         if task is None:
-            task = asyncio.create_task(run())
-            self._inflight_commands[cache_key] = task
+            task = self._start_inflight_command(
+                cache_key=cache_key,
+                lock_key=lock_key,
+                operation=operation,
+                retry_on_loss=retry_on_loss,
+            )
 
-        try:
-            result = await task
-        except Exception:
-            self._inflight_commands.pop(cache_key, None)
-            raise
+        result = await asyncio.shield(task)
+        return _copy_command_result(result, cached=result.cached)
 
-        self._command_cache[cache_key] = result
-        self._inflight_commands.pop(cache_key, None)
-        return result
+    def _start_inflight_command(
+        self,
+        *,
+        cache_key: _CacheKey,
+        lock_key: tuple[str, str],
+        operation: _Operation,
+        retry_on_loss: bool,
+    ) -> asyncio.Task[CommandResult]:
+        """Start and register a single-flight cached command task."""
+
+        async def _execute() -> CommandResult:
+            current = asyncio.current_task()
+            try:
+                result = await self._run_operation(
+                    operation, lock_key=lock_key, retry_on_loss=retry_on_loss
+                )
+                if self._inflight_commands.get(cache_key) is current:
+                    self._command_cache[cache_key] = result
+                return result
+            finally:
+                if self._inflight_commands.get(cache_key) is current:
+                    self._inflight_commands.pop(cache_key, None)
+
+        def _on_done(done_task: asyncio.Task[CommandResult]) -> None:
+            if self._inflight_commands.get(cache_key) is done_task:
+                self._inflight_commands.pop(cache_key, None)
+            _consume_task_exception(done_task)
+
+        task = asyncio.create_task(_execute())
+        self._inflight_commands[cache_key] = task
+        task.add_done_callback(_on_done)
+        return task
 
     async def _run_operation(
         self,
