@@ -563,6 +563,213 @@ def test_validate_ignores_empty_target_placement_for_conflict_check(
     )
 
 
+def test_validate_scenario_filter_ignores_broken_job_and_brokers_in_excluded_scenario(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Filtering by --scenario ignores jobs and brokers from excluded scenarios."""
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    (jobs_dir / "good_ssh.py").write_text(
+        "from huginn import Context, ResultStatus, TestCase\n"
+        "from huginn.enums import BrokerType\n"
+        "class GoodSsh(TestCase):\n"
+        "    required_brokers = {BrokerType.SSH}\n"
+        "    async def setup(self, context: Context) -> None:\n"
+        "        return None\n"
+        "    async def test(self, context: Context) -> None:\n"
+        "        context.results.add_result(ResultStatus.PASSED, 'ok')\n"
+        "    async def cleanup(self, context: Context) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    (jobs_dir / "broken_import.py").write_text(
+        "import not_installed_pkg\n",
+        encoding="utf-8",
+    )
+    (jobs_dir / "bad_broker.py").write_text(
+        "from huginn import Context, TestCase\n"
+        "class BadBroker(TestCase):\n"
+        "    required_brokers = {'unavailable_broker'}\n"
+        "    async def setup(self, context: Context) -> None:\n"
+        "        return None\n"
+        "    async def test(self, context: Context) -> None:\n"
+        "        return None\n"
+        "    async def cleanup(self, context: Context) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "testbed.yaml").write_text(
+        "devices:\n"
+        "  leaf-01:\n"
+        "    os: nxos\n"
+        "    connections:\n"
+        "      ssh:\n"
+        "        protocol: ssh\n"
+        "        host: 192.0.2.1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_plan.yaml").write_text(
+        "test_cases:\n"
+        "  1.0.0:\n"
+        "    title: Good SSH check\n"
+        "    job: jobs/good_ssh.py\n"
+        "  2.0.0:\n"
+        "    title: Broken import check\n"
+        "    job: jobs/broken_import.py\n"
+        "  3.0.0:\n"
+        "    title: Unavailable broker check\n"
+        "    job: jobs/bad_broker.py\n"
+        "test_case_groups:\n"
+        "  s1-group:\n"
+        "    tests: [1.0.0]\n"
+        "  s2-group:\n"
+        "    tests: [2.0.0, 3.0.0]\n"
+        "scenarios:\n"
+        "  s1:\n"
+        "    phases:\n"
+        "      p1:\n"
+        "        test_case_groups: [s1-group]\n"
+        "  s2:\n"
+        "    phases:\n"
+        "      p2:\n"
+        "        test_case_groups: [s2-group]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    runner = CliRunner()
+    filtered_result = runner.invoke(
+        app,
+        [
+            "validate",
+            "--testbed",
+            str(tmp_path / "testbed.yaml"),
+            "--plan",
+            str(tmp_path / "test_plan.yaml"),
+            "--scenario",
+            "s1",
+        ],
+        catch_exceptions=False,
+    )
+
+    assert filtered_result.exit_code == 0
+    report = _load_validate_report(tmp_path)
+    assert report["valid"] is True
+    assert report["errors"] == []
+    assert report["scenario_order"] == ["s1"]
+    assert report["phase_order"] == ["s1.p1"]
+    assert report["required_brokers"] == ["ssh"]
+    assert [case["test_id"] for case in report["test_cases"]] == ["1.0.0"]
+
+    unfiltered_result = runner.invoke(
+        app,
+        [
+            "validate",
+            "--testbed",
+            str(tmp_path / "testbed.yaml"),
+            "--plan",
+            str(tmp_path / "test_plan.yaml"),
+            "--scenario",
+            "s2",
+        ],
+        catch_exceptions=False,
+    )
+    assert unfiltered_result.exit_code == 3
+
+
+def test_validate_phase_filter_ignores_broken_job_in_excluded_phase(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Filtering by --phase ignores jobs and brokers from excluded phases."""
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    (jobs_dir / "good_ssh.py").write_text(
+        "from huginn import Context, ResultStatus, TestCase\n"
+        "from huginn.enums import BrokerType\n"
+        "class GoodSsh(TestCase):\n"
+        "    required_brokers = {BrokerType.SSH}\n"
+        "    async def setup(self, context: Context) -> None:\n"
+        "        return None\n"
+        "    async def test(self, context: Context) -> None:\n"
+        "        context.results.add_result(ResultStatus.PASSED, 'ok')\n"
+        "    async def cleanup(self, context: Context) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    (jobs_dir / "netconf_job.py").write_text(
+        "from huginn import Context, TestCase\n"
+        "from huginn.enums import BrokerType\n"
+        "class NetconfCheck(TestCase):\n"
+        "    required_brokers = {BrokerType.NETCONF}\n"
+        "    async def setup(self, context: Context) -> None:\n"
+        "        return None\n"
+        "    async def test(self, context: Context) -> None:\n"
+        "        return None\n"
+        "    async def cleanup(self, context: Context) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "testbed.yaml").write_text(
+        "devices:\n"
+        "  leaf-01:\n"
+        "    os: nxos\n"
+        "    connections:\n"
+        "      ssh:\n"
+        "        protocol: ssh\n"
+        "        host: 192.0.2.1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_plan.yaml").write_text(
+        "test_cases:\n"
+        "  1.0.0:\n"
+        "    title: P1 SSH check\n"
+        "    job: jobs/good_ssh.py\n"
+        "  2.0.0:\n"
+        "    title: P2 NETCONF check\n"
+        "    job: jobs/netconf_job.py\n"
+        "test_case_groups:\n"
+        "  p1-group:\n"
+        "    tests: [1.0.0]\n"
+        "  p2-group:\n"
+        "    tests: [2.0.0]\n"
+        "scenarios:\n"
+        "  s1:\n"
+        "    phases:\n"
+        "      p1:\n"
+        "        test_case_groups: [p1-group]\n"
+        "      p2:\n"
+        "        test_case_groups: [p2-group]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "validate",
+            "--testbed",
+            str(tmp_path / "testbed.yaml"),
+            "--plan",
+            str(tmp_path / "test_plan.yaml"),
+            "--scenario",
+            "s1",
+            "--phase",
+            "p1",
+        ],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    report = _load_validate_report(tmp_path)
+    assert report["valid"] is True
+    assert report["phase_order"] == ["s1.p1"]
+    assert report["required_brokers"] == ["ssh"]
+    assert [case["test_id"] for case in report["test_cases"]] == ["1.0.0"]
+
+
 def _stage_runner_fixture(tmp_path: Path, fixture_name: str) -> None:
     """Copy a first-slice fixture scenario into a temporary directory."""
     fixture_root = Path(__file__).resolve().parent / "fixtures" / "runner"

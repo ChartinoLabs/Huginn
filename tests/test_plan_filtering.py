@@ -748,3 +748,135 @@ def test_filter_preserves_all_non_collection_fields(
     for test_id, test_case in filtered.test_cases.items():
         _assert_fields_preserved(test_plan.test_cases[test_id], test_case, skip=set())
     assert "1.0.0" in filtered.test_cases
+
+
+# --- scenario and phase pruning ---
+
+
+def test_filter_by_scenario_prunes_excluded_groups_and_test_cases(
+    tmp_path: Path,
+) -> None:
+    """Scenario filtering prunes groups and test cases only used by other scenarios."""
+    plan_path = tmp_path / "test_plan.yaml"
+    plan_path.write_text(
+        """
+test_cases:
+  1.0.0:
+    title: S1 direct test
+    job: jobs/s1_direct.py
+  2.0.0:
+    title: S1 nested grandchild test
+    job: jobs/s1_grandchild.py
+  2.1.0:
+    title: S1 excluded nested test
+    job: jobs/s1_excluded.py
+  3.0.0:
+    title: Shared test
+    job: jobs/shared.py
+  4.0.0:
+    title: S2 nested test
+    job: jobs/s2_only.py
+test_case_groups:
+  s1-grandchild:
+    tests: [2.0.0]
+  s1-child:
+    tests: [2.1.0]
+    groups: [s1-grandchild]
+  s1-parent:
+    tests: [1.0.0, 3.0.0]
+    groups: [s1-child]
+    exclude_tests: [2.1.0]
+  s2-child:
+    tests: [4.0.0]
+  s2-parent:
+    tests: [3.0.0]
+    groups: [s2-child]
+scenarios:
+  s1:
+    phases:
+      p1:
+        test_case_groups: [s1-parent]
+  s2:
+    phases:
+      p2:
+        test_case_groups: [s2-parent]
+""",
+        encoding="utf-8",
+    )
+
+    filtered = filter_test_plan(
+        load_test_plan(plan_path),
+        PlanFilterOptions(scenarios=["s1"]),
+    )
+
+    assert list(filtered.scenarios.keys()) == ["s1"]
+    assert list(filtered.test_case_groups.keys()) == ["s1-parent"]
+    parent = filtered.test_case_groups["s1-parent"]
+    assert parent.tests == ["1.0.0", "3.0.0", "2.0.0"]
+    assert [path.groups for path in parent.paths_for("2.0.0")] == [
+        ("s1-child", "s1-grandchild")
+    ]
+    assert set(filtered.test_cases.keys()) == {"1.0.0", "2.0.0", "3.0.0"}
+
+
+def test_filter_by_phase_prunes_excluded_groups_and_test_cases() -> None:
+    """Phase filtering prunes groups and test cases only used by other phases."""
+    test_plan = models.TestPlan(
+        scenarios=_scenario_with_phases(
+            p1=models.Phase(name="p1", test_case_groups=["g1", "shared"]),
+            p2=models.Phase(name="p2", test_case_groups=["g2", "shared"]),
+        ),
+        test_case_groups={
+            "g1": models.TestCaseGroup(name="g1", tests=["1.0.0"]),
+            "g2": models.TestCaseGroup(name="g2", tests=["2.0.0"]),
+            "shared": models.TestCaseGroup(name="shared", tests=["3.0.0"]),
+        },
+        test_cases={
+            "1.0.0": models.TestCaseDefinition(
+                test_id="1.0.0", title="P1 test", job="jobs/p1.py"
+            ),
+            "2.0.0": models.TestCaseDefinition(
+                test_id="2.0.0", title="P2 test", job="jobs/p2.py"
+            ),
+            "3.0.0": models.TestCaseDefinition(
+                test_id="3.0.0", title="Shared test", job="jobs/shared.py"
+            ),
+        },
+    )
+
+    filtered = filter_test_plan(test_plan, PlanFilterOptions(phases=["p1"]))
+
+    assert list(filtered.scenarios["scenario-1"].phases.keys()) == ["p1"]
+    assert list(filtered.test_case_groups.keys()) == ["g1", "shared"]
+    assert list(filtered.test_cases.keys()) == ["1.0.0", "3.0.0"]
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        PlanFilterOptions(scenarios=["nonexistent"]),
+        PlanFilterOptions(phases=["nonexistent"]),
+    ],
+    ids=["nonexistent-scenario", "nonexistent-phase"],
+)
+def test_filter_by_unmatched_scenario_or_phase_prunes_everything(
+    filters: PlanFilterOptions,
+) -> None:
+    """An unmatched scenario or phase filter leaves no groups or test cases."""
+    test_plan = models.TestPlan(
+        scenarios=_scenario_with_phases(
+            p1=models.Phase(name="p1", test_case_groups=["g1"])
+        ),
+        test_case_groups={"g1": models.TestCaseGroup(name="g1", tests=["1.0.0"])},
+        test_cases={
+            "1.0.0": models.TestCaseDefinition(
+                test_id="1.0.0", title="Test 1", job="jobs/t1.py"
+            )
+        },
+    )
+
+    filtered = filter_test_plan(test_plan, filters)
+
+    assert filtered.scenarios == {}
+    assert filtered.test_case_groups == {}
+    assert filtered.test_cases == {}

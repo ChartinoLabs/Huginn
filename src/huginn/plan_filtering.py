@@ -67,6 +67,7 @@ def filter_test_plan(test_plan: TestPlan, filters: PlanFilterOptions) -> TestPla
         filtered_scenarios, filtered_groups = _select_test_contexts(
             filtered_scenarios, filtered_groups, filters.test_contexts
         )
+    filtered_groups = _prune_unreferenced_groups(filtered_scenarios, filtered_groups)
     filtered_test_cases = _filter_test_cases(test_plan, filtered_groups)
 
     _normalize_phase_dependencies(filtered_scenarios)
@@ -92,6 +93,24 @@ def _is_noop(filters: PlanFilterOptions) -> bool:
             filters.test_contexts,
         )
     )
+
+
+def _prune_unreferenced_groups(
+    filtered_scenarios: dict[str, Scenario],
+    filtered_groups: dict[str, TestCaseGroup],
+) -> dict[str, TestCaseGroup]:
+    """Keep only groups still referenced by at least one kept phase."""
+    referenced_groups = {
+        group_name
+        for scenario in filtered_scenarios.values()
+        for phase in scenario.phases.values()
+        for group_name in phase.test_case_groups
+    }
+    return {
+        group_name: group
+        for group_name, group in filtered_groups.items()
+        if group_name in referenced_groups
+    }
 
 
 def _filter_test_cases(
