@@ -967,6 +967,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#series-that-disappear" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Series that disappear
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#targets-with-no-observations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1974,6 +1985,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#series-that-disappear" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Series that disappear
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#targets-with-no-observations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2140,49 +2162,50 @@
 <a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>        <span class="s2">"- Pass when each neighbor's keepalives sent count satisfies the "</span>
 <a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>        <span class="s2">"comparison operator relative to the prior observation.</span><span class="se">\n</span><span class="s2">"</span>
 <a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>        <span class="s2">"- Pass without comparing when this is the first observation in the run.</span><span class="se">\n</span><span class="s2">"</span>
-<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>        <span class="s2">"- Fail if any count violates the comparison operator."</span>
-<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>    <span class="p">)</span>
-<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>
-<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>    <span class="n">SERIES_PREFIX</span> <span class="o">=</span> <span class="s2">"bgp-neighbor-keepalives-sent"</span>
-<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>    <span class="n">command</span> <span class="o">=</span> <span class="s2">"show ip bgp neighbors"</span>
-<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>
-<a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">gather_observations</span><span class="p">(</span>
-<a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a>        <span class="bp">self</span><span class="p">,</span>
-<a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>        <span class="n">context</span><span class="p">:</span> <span class="n">Context</span><span class="p">,</span>
-<a id="__codelineno-0-51" name="__codelineno-0-51" href="#__codelineno-0-51"></a>    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Observation</span><span class="p">]:</span>
-<a id="__codelineno-0-52" name="__codelineno-0-52" href="#__codelineno-0-52"></a>        <span class="n">observations</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Observation</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
-<a id="__codelineno-0-53" name="__codelineno-0-53" href="#__codelineno-0-53"></a>        <span class="k">for</span> <span class="n">device</span> <span class="ow">in</span> <span class="n">context</span><span class="o">.</span><span class="n">targets</span><span class="p">:</span>
-<a id="__codelineno-0-54" name="__codelineno-0-54" href="#__codelineno-0-54"></a>            <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">context</span><span class="o">.</span><span class="n">broker</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span>
-<a id="__codelineno-0-55" name="__codelineno-0-55" href="#__codelineno-0-55"></a>                <span class="n">device</span><span class="p">,</span>
-<a id="__codelineno-0-56" name="__codelineno-0-56" href="#__codelineno-0-56"></a>                <span class="bp">self</span><span class="o">.</span><span class="n">command</span><span class="p">,</span>
-<a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>                <span class="n">use_cache</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-0-58" name="__codelineno-0-58" href="#__codelineno-0-58"></a>            <span class="p">)</span>
-<a id="__codelineno-0-59" name="__codelineno-0-59" href="#__codelineno-0-59"></a>            <span class="n">parsed</span> <span class="o">=</span> <span class="n">mn</span><span class="o">.</span><span class="n">parse</span><span class="p">(</span>
-<a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>                <span class="n">os</span><span class="o">=</span><span class="n">device</span><span class="o">.</span><span class="n">os</span><span class="p">,</span>
-<a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>                <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">command</span><span class="p">,</span>
-<a id="__codelineno-0-62" name="__codelineno-0-62" href="#__codelineno-0-62"></a>                <span class="n">output</span><span class="o">=</span><span class="n">result</span><span class="o">.</span><span class="n">output</span><span class="p">,</span>
-<a id="__codelineno-0-63" name="__codelineno-0-63" href="#__codelineno-0-63"></a>            <span class="p">)</span>
-<a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>            <span class="n">context</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">add_command_execution</span><span class="p">(</span>
-<a id="__codelineno-0-65" name="__codelineno-0-65" href="#__codelineno-0-65"></a>                <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
-<a id="__codelineno-0-66" name="__codelineno-0-66" href="#__codelineno-0-66"></a>                <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">command</span><span class="p">,</span>
-<a id="__codelineno-0-67" name="__codelineno-0-67" href="#__codelineno-0-67"></a>                <span class="n">output</span><span class="o">=</span><span class="n">result</span><span class="p">,</span>
-<a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>                <span class="n">parsed</span><span class="o">=</span><span class="n">parsed</span><span class="p">,</span>
-<a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>            <span class="p">)</span>
-<a id="__codelineno-0-70" name="__codelineno-0-70" href="#__codelineno-0-70"></a>            <span class="k">for</span> <span class="n">neighbor</span><span class="p">,</span> <span class="n">data</span> <span class="ow">in</span> <span class="n">parsed</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"neighbors"</span><span class="p">,</span> <span class="p">{})</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-<a id="__codelineno-0-71" name="__codelineno-0-71" href="#__codelineno-0-71"></a>                <span class="n">stats</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"message_stats"</span><span class="p">,</span> <span class="p">{})</span>
-<a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>                <span class="n">value</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"keepalives_sent"</span><span class="p">)</span>
-<a id="__codelineno-0-73" name="__codelineno-0-73" href="#__codelineno-0-73"></a>                <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-<a id="__codelineno-0-74" name="__codelineno-0-74" href="#__codelineno-0-74"></a>                    <span class="k">continue</span>
-<a id="__codelineno-0-75" name="__codelineno-0-75" href="#__codelineno-0-75"></a>                <span class="n">observations</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-<a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>                    <span class="n">Observation</span><span class="p">(</span>
-<a id="__codelineno-0-77" name="__codelineno-0-77" href="#__codelineno-0-77"></a>                        <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
-<a id="__codelineno-0-78" name="__codelineno-0-78" href="#__codelineno-0-78"></a>                        <span class="n">series_key</span><span class="o">=</span><span class="n">neighbor</span><span class="p">,</span>
-<a id="__codelineno-0-79" name="__codelineno-0-79" href="#__codelineno-0-79"></a>                        <span class="n">value</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">value</span><span class="p">),</span>
-<a id="__codelineno-0-80" name="__codelineno-0-80" href="#__codelineno-0-80"></a>                        <span class="n">raw</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">value</span><span class="p">),</span>
-<a id="__codelineno-0-81" name="__codelineno-0-81" href="#__codelineno-0-81"></a>                        <span class="n">extra</span><span class="o">=</span><span class="p">{</span><span class="s2">"neighbor"</span><span class="p">:</span> <span class="n">neighbor</span><span class="p">},</span>
-<a id="__codelineno-0-82" name="__codelineno-0-82" href="#__codelineno-0-82"></a>                    <span class="p">)</span>
-<a id="__codelineno-0-83" name="__codelineno-0-83" href="#__codelineno-0-83"></a>                <span class="p">)</span>
-<a id="__codelineno-0-84" name="__codelineno-0-84" href="#__codelineno-0-84"></a>        <span class="k">return</span> <span class="n">observations</span>
+<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>        <span class="s2">"- Fail if any count violates the comparison operator, or a neighbor "</span>
+<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>        <span class="s2">"observed earlier in the run is missing."</span>
+<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>    <span class="p">)</span>
+<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>
+<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>    <span class="n">SERIES_PREFIX</span> <span class="o">=</span> <span class="s2">"bgp-neighbor-keepalives-sent"</span>
+<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>    <span class="n">command</span> <span class="o">=</span> <span class="s2">"show ip bgp neighbors"</span>
+<a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a>
+<a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">gather_observations</span><span class="p">(</span>
+<a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>        <span class="bp">self</span><span class="p">,</span>
+<a id="__codelineno-0-51" name="__codelineno-0-51" href="#__codelineno-0-51"></a>        <span class="n">context</span><span class="p">:</span> <span class="n">Context</span><span class="p">,</span>
+<a id="__codelineno-0-52" name="__codelineno-0-52" href="#__codelineno-0-52"></a>    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Observation</span><span class="p">]:</span>
+<a id="__codelineno-0-53" name="__codelineno-0-53" href="#__codelineno-0-53"></a>        <span class="n">observations</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Observation</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+<a id="__codelineno-0-54" name="__codelineno-0-54" href="#__codelineno-0-54"></a>        <span class="k">for</span> <span class="n">device</span> <span class="ow">in</span> <span class="n">context</span><span class="o">.</span><span class="n">targets</span><span class="p">:</span>
+<a id="__codelineno-0-55" name="__codelineno-0-55" href="#__codelineno-0-55"></a>            <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">context</span><span class="o">.</span><span class="n">broker</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span>
+<a id="__codelineno-0-56" name="__codelineno-0-56" href="#__codelineno-0-56"></a>                <span class="n">device</span><span class="p">,</span>
+<a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>                <span class="bp">self</span><span class="o">.</span><span class="n">command</span><span class="p">,</span>
+<a id="__codelineno-0-58" name="__codelineno-0-58" href="#__codelineno-0-58"></a>                <span class="n">use_cache</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-59" name="__codelineno-0-59" href="#__codelineno-0-59"></a>            <span class="p">)</span>
+<a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>            <span class="n">parsed</span> <span class="o">=</span> <span class="n">mn</span><span class="o">.</span><span class="n">parse</span><span class="p">(</span>
+<a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>                <span class="n">os</span><span class="o">=</span><span class="n">device</span><span class="o">.</span><span class="n">os</span><span class="p">,</span>
+<a id="__codelineno-0-62" name="__codelineno-0-62" href="#__codelineno-0-62"></a>                <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">command</span><span class="p">,</span>
+<a id="__codelineno-0-63" name="__codelineno-0-63" href="#__codelineno-0-63"></a>                <span class="n">output</span><span class="o">=</span><span class="n">result</span><span class="o">.</span><span class="n">output</span><span class="p">,</span>
+<a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>            <span class="p">)</span>
+<a id="__codelineno-0-65" name="__codelineno-0-65" href="#__codelineno-0-65"></a>            <span class="n">context</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">add_command_execution</span><span class="p">(</span>
+<a id="__codelineno-0-66" name="__codelineno-0-66" href="#__codelineno-0-66"></a>                <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+<a id="__codelineno-0-67" name="__codelineno-0-67" href="#__codelineno-0-67"></a>                <span class="n">command</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">command</span><span class="p">,</span>
+<a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>                <span class="n">output</span><span class="o">=</span><span class="n">result</span><span class="p">,</span>
+<a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>                <span class="n">parsed</span><span class="o">=</span><span class="n">parsed</span><span class="p">,</span>
+<a id="__codelineno-0-70" name="__codelineno-0-70" href="#__codelineno-0-70"></a>            <span class="p">)</span>
+<a id="__codelineno-0-71" name="__codelineno-0-71" href="#__codelineno-0-71"></a>            <span class="k">for</span> <span class="n">neighbor</span><span class="p">,</span> <span class="n">data</span> <span class="ow">in</span> <span class="n">parsed</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"neighbors"</span><span class="p">,</span> <span class="p">{})</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+<a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>                <span class="n">stats</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"message_stats"</span><span class="p">,</span> <span class="p">{})</span>
+<a id="__codelineno-0-73" name="__codelineno-0-73" href="#__codelineno-0-73"></a>                <span class="n">value</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"keepalives_sent"</span><span class="p">)</span>
+<a id="__codelineno-0-74" name="__codelineno-0-74" href="#__codelineno-0-74"></a>                <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+<a id="__codelineno-0-75" name="__codelineno-0-75" href="#__codelineno-0-75"></a>                    <span class="k">continue</span>
+<a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>                <span class="n">observations</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+<a id="__codelineno-0-77" name="__codelineno-0-77" href="#__codelineno-0-77"></a>                    <span class="n">Observation</span><span class="p">(</span>
+<a id="__codelineno-0-78" name="__codelineno-0-78" href="#__codelineno-0-78"></a>                        <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
+<a id="__codelineno-0-79" name="__codelineno-0-79" href="#__codelineno-0-79"></a>                        <span class="n">series_key</span><span class="o">=</span><span class="n">neighbor</span><span class="p">,</span>
+<a id="__codelineno-0-80" name="__codelineno-0-80" href="#__codelineno-0-80"></a>                        <span class="n">value</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">value</span><span class="p">),</span>
+<a id="__codelineno-0-81" name="__codelineno-0-81" href="#__codelineno-0-81"></a>                        <span class="n">raw</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">value</span><span class="p">),</span>
+<a id="__codelineno-0-82" name="__codelineno-0-82" href="#__codelineno-0-82"></a>                        <span class="n">extra</span><span class="o">=</span><span class="p">{</span><span class="s2">"neighbor"</span><span class="p">:</span> <span class="n">neighbor</span><span class="p">},</span>
+<a id="__codelineno-0-83" name="__codelineno-0-83" href="#__codelineno-0-83"></a>                    <span class="p">)</span>
+<a id="__codelineno-0-84" name="__codelineno-0-84" href="#__codelineno-0-84"></a>                <span class="p">)</span>
+<a id="__codelineno-0-85" name="__codelineno-0-85" href="#__codelineno-0-85"></a>        <span class="k">return</span> <span class="n">observations</span>
 </code></pre></div>
 <p>That is the entire job. There are no message constants, no <code>TypedDict</code>s, no <code>check_command_support</code>, no <code>gather_state</code>, and no <code>compare_state</code>. The base class provides all of them.</p>
 <p>Running it in learning mode saves only the per-device operator, for example <code>{"devices": {"r1": {"operator": "gte"}}}</code>. The first execution in a testing run passes with "r1: observations for bgp-neighbor-keepalives-sent recorded (first in this run, no prior to compare against)". A later execution in the same run fails if a neighbor's count drops.</p>
@@ -2244,8 +2267,15 @@
 </ul>
 <p>Pass <code>use_cache=False</code> to <code>context.broker.execute(...)</code> in <code>gather_observations</code> (see <a href="#bypassing-the-broker-cache">Bypassing the broker cache</a>).</p>
 <p>Skip an observation if the underlying parsed value is missing rather than yielding an <code>Observation</code> with a sentinel value.</p>
+<h4 id="series-that-disappear">Series that disappear<a class="headerlink" href="#series-that-disappear" title="Permanent link">&para;</a></h4>
+<p>If a series was observed earlier in the run but its device doesn't yield it now, the base class records a FAILED result naming the series, and does so at every later boundary until the series returns. Two cases differ:</p>
+<ul>
+<li>With the <code>"any"</code> operator, or for a device missing from the parameter file, the result is INFO, so it doesn't fail the test.</li>
+<li>If <code>gather_observations</code> recorded an ERRORED result whose message starts with the device name, that device's missing series aren't reported, because its output couldn't be read.</li>
+</ul>
+<p>If a scenario removes the object on purpose, set the device's operator to <code>"any"</code> in the later variants or leave the job out of those groups, and check the removal with a separate job.</p>
 <h4 id="targets-with-no-observations">Targets with no observations<a class="headerlink" href="#targets-with-no-observations" title="Permanent link">&para;</a></h4>
-<p>The base class only reports on devices that produced at least one observation. A device that yields none records no result at all, and if no device yields anything, the test PASSES with no checks. If an empty result means the job does not apply, or that something is wrong, record it yourself in <code>gather_observations</code>. Start the message with the device name:</p>
+<p>A device that yields no observations, and had none earlier in the run, records no result at all. If that is true of every device, the test PASSES with no checks. If an empty result means the job does not apply, or that something is wrong, record it yourself in <code>gather_observations</code>. Start the message with the device name:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">huginn</span><span class="w"> </span><span class="kn">import</span> <span class="n">ResultStatus</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">NO_OBSERVATIONS_REASON</span> <span class="o">=</span> <span class="s2">"</span><span class="si">{device}</span><span class="s2">: no BGP neighbors reported keepalive counters"</span>
@@ -2302,7 +2332,7 @@
 </table>
 <p>A device that is missing from the parameter file always passes. Any other operator value raises <code>ValueError</code>, and the test ERRORs.</p>
 <p>To use a different operator for one phase boundary, create a post-change variant with <a href="../../reference/reconcile/">Parameter Reconciliation</a>, then hand-edit <code>devices.&lt;device&gt;.operator</code> in the variant's copied parameter file. For example, a scenario that resets BGP sessions on <code>r1</code> sets <code>r1</code> to <code>lt</code> (the post-change uptime is <em>less than</em> the pre-change uptime). Do not re-learn the variant: re-learning overwrites every device's operator with <code>DEFAULT_OPERATOR</code> again.</p>
-<p>The <code>"any"</code> operator is special - observations are still recorded in the chain, but comparisons always pass. Use <code>"any"</code> at phase boundaries where the impact on individual series is heterogeneous (e.g., a disruption that resets some sessions but not others).</p>
+<p>The <code>"any"</code> operator is special - observations are still recorded in the chain, but comparisons always pass and a missing series is only reported as INFO. Use <code>"any"</code> at phase boundaries where the impact on individual series is heterogeneous (e.g., a disruption that resets some sessions but not others).</p>
 <h2 id="series-identity-discipline">Series identity discipline<a class="headerlink" href="#series-identity-discipline" title="Permanent link">&para;</a></h2>
 <p>Volatile observations are chained by series identity. If you change <code>SERIES_PREFIX</code> or the <code>series_key</code> shape between executions, the framework will not recognize a continuation and will treat the new identity as the start of a fresh chain. This means:</p>
 <ul>
@@ -2319,6 +2349,7 @@
 <li><strong>Don't use <code>series</code>, <code>value</code>, <code>raw</code>, or <code>device</code> as <code>extra</code> keys.</strong> <code>extra</code> is merged over those fields in the observation record, so <code>extra={"value": ...}</code> replaces the value that later comparisons read. The run metadata fields (<code>timestamp</code>, <code>test_id</code>, <code>scenario</code>, <code>phase</code>, <code>test_case_group</code>) are written last and override <code>extra</code>.</li>
 <li><strong>Don't yield observations whose <code>value</code> is not directly comparable with <code>gte</code> / <code>lt</code>.</strong> If the underlying value is a duration string, parse it to seconds first. If it's a string with no ordinal relationship, this archetype is not the right fit.</li>
 <li><strong>Don't compose <code>series_key</code> from values that change as a side effect of the job's own execution.</strong> The series identity must survive across phase boundaries unchanged.</li>
+<li><strong>Don't share a <code>SERIES_PREFIX</code> between jobs that yield different <code>series_key</code>s for the same device.</strong> Each job would report the other's series as missing.</li>
 <li><strong>Don't expect the first observation in a run to compare against anything.</strong> It establishes the baseline for the chain. The framework records it and reports PASSED without comparing. Subsequent observations in the same run compare against the most recent prior observation.</li>
 </ul>
 <h2 id="custom-comparison-schemes">Custom comparison schemes<a class="headerlink" href="#custom-comparison-schemes" title="Permanent link">&para;</a></h2>
@@ -2356,6 +2387,16 @@
 <td><code>check_command_support(context)</code></td>
 <td>No</td>
 <td>Defaults to treating every target as applicable.</td>
+</tr>
+<tr>
+<td><code>allows_missing_series(*, parameters, device_name, prior, context)</code></td>
+<td>No</td>
+<td>Returns <code>True</code> to report a missing series as INFO. Defaults to <code>False</code>, which reports FAILED.</td>
+</tr>
+<tr>
+<td><code>build_missing_message(*, device_name, series_key, prior)</code></td>
+<td>No</td>
+<td>Message for each missing series.</td>
 </tr>
 <tr>
 <td><code>build_first_observation_message(device_name)</code></td>
