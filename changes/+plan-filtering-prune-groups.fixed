@@ -1,0 +1,1 @@
+Fixed test plan filtering so groups and test cases belonging only to excluded scenarios or phases are pruned before validation and execution.
