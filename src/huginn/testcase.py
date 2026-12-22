@@ -23,6 +23,13 @@ ParametersT = TypeVar("ParametersT", bound=Mapping[str, object])
 _DEFAULT_GATHER_STATE_NA_REASON = "No applicable data for this test"
 
 
+def message_names_device(message: str, device_name: str) -> bool:
+    """Return whether ``message`` is ``device_name``, alone or before ':' or ' '."""
+    return message.startswith(device_name) and (
+        message[len(device_name) :][:1] in ("", ":", " ")
+    )
+
+
 def _gather_state_na_reason(context: Context, device_name: str) -> str | None:
     """Return the reason the job gave when it marked a device N/A.
 
@@ -33,11 +40,8 @@ def _gather_state_na_reason(context: Context, device_name: str) -> str | None:
     for check in context.results.checks:
         if check.status != ResultStatus.NOT_APPLICABLE.value:
             continue
-        if not check.message.startswith(device_name):
-            continue
-        rest = check.message[len(device_name) :]
-        if not rest or rest[0] in (":", " "):
-            return rest.lstrip(": ")
+        if message_names_device(check.message, device_name):
+            return check.message[len(device_name) :].lstrip(": ")
     return None
 
 

@@ -17,6 +17,7 @@ from huginn import (
     ResultStatus,
     VolatileLearningTestCase,
 )
+from huginn.results import ResultCollector
 from huginn.volatile import (
     apply_operator,
     observation_path,
@@ -725,6 +726,112 @@ def test_operator_failure_message_mentions_operator(tmp_path: Path) -> None:
     ]
     assert len(failed) == 1
     assert "failed operator comparison" in failed[0][1]
+
+
+# -- series missing since an earlier observation (issue #293) -----------------
+
+
+def _run_boundary(
+    tmp_path: Path,
+    keys: list[tuple[str, str]],
+    *,
+    operator: str = "gte",
+    targets: tuple[str, ...] = ("R1",),
+    recorded: tuple[ResultStatus, str] | None = None,
+) -> ResultCollector:
+    """Run one phase boundary observing ``keys`` as (device, series_key).
+
+    ``recorded`` is a result the job adds itself while gathering.
+    """
+    import asyncio
+
+    ctx = cast(Any, _make_context(tmp_path, targets=[_FakeDevice(n) for n in targets]))
+    ctx.results = ResultCollector()
+    if recorded is not None:
+        ctx.results.add_result(*recorded)
+    planned = [
+        Observation(device=device, series_key=key, value=1, raw="1")
+        for device, key in keys
+    ]
+    parameters: Any = {"devices": {name: {"operator": operator} for name in targets}}
+    asyncio.run(
+        _make_operator_job(planned=planned)().compare_state(
+            expected=parameters, current=parameters, context=ctx
+        )
+    )
+    return ctx.results
+
+
+def _messages(results: ResultCollector, status: ResultStatus) -> list[str]:
+    return [c.message for c in results.checks if c.status == status.value]
+
+
+@pytest.mark.parametrize(
+    "before, remaining",
+    [(["a"], ["a"]), ([], ["new"]), ([], [])],
+    ids=["partial", "renamed", "all"],
+)
+def test_missing_series_fails(
+    tmp_path: Path, before: list[str], remaining: list[str]
+) -> None:
+    """A tracked series that is gone fails, and the device doesn't also pass."""
+    _run_boundary(tmp_path, [("R1", key) for key in [*before, "2001:db8::2"]])
+
+    results = _run_boundary(tmp_path, [("R1", key) for key in remaining])
+
+    failed = _messages(results, ResultStatus.FAILED)
+    assert len(failed) == 1
+    assert "'2001:db8::2' is missing" in failed[0]
+    assert _messages(results, ResultStatus.PASSED) == []
+
+
+def test_missing_series_fails_until_it_returns(tmp_path: Path) -> None:
+    """Every later boundary reports the gap, and a returning series compares."""
+    both = [("R1", "a"), ("R1", "b")]
+    _run_boundary(tmp_path, both)
+    for _ in range(2):
+        results = _run_boundary(tmp_path, both[:1])
+        assert results.derive_status() == ResultStatus.FAILED
+    assert _run_boundary(tmp_path, both).derive_status() == ResultStatus.PASSED
+
+
+def test_missing_series_ignores_devices_not_targeted(tmp_path: Path) -> None:
+    """Another device's series, even with a similar name, isn't missing."""
+    _run_boundary(tmp_path, [("R1", "a"), ("R10", "b")], targets=("R1", "R10"))
+    results = _run_boundary(tmp_path, [("R1", "a")])
+    assert results.derive_status() == ResultStatus.PASSED
+
+
+def test_missing_series_is_info_under_any(tmp_path: Path) -> None:
+    """The 'any' operator never fails, but the gap is still reported."""
+    _run_boundary(tmp_path, [("R1", "a"), ("R1", "b")])
+    results = _run_boundary(tmp_path, [("R1", "a")], operator="any")
+    assert results.derive_status() == ResultStatus.PASSED
+    info = _messages(results, ResultStatus.INFO)
+    assert len(info) == 1
+    assert "'b' is missing" in info[0]
+
+
+def test_unreadable_device_does_not_report_missing_series(tmp_path: Path) -> None:
+    """Output that couldn't be read says nothing about which series are gone."""
+    devices = ("R1", "R10")
+    _run_boundary(tmp_path, [("R1", "a"), ("R10", "a")], targets=devices)
+    results = _run_boundary(
+        tmp_path,
+        [("R1", "a")],
+        targets=devices,
+        recorded=(ResultStatus.ERRORED, "R10: cannot parse"),
+    )
+    assert len(results.checks) == 2  # R10's error and R1's pass.
+
+    # R10's error doesn't excuse R1.
+    results = _run_boundary(
+        tmp_path,
+        [],
+        targets=devices,
+        recorded=(ResultStatus.ERRORED, "R10: cannot parse"),
+    )
+    assert len(_messages(results, ResultStatus.FAILED)) == 1
 
 
 # -- parse_duration_seconds --------------------------------------------------

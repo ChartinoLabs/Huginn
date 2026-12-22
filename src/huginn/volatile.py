@@ -58,7 +58,11 @@ from pathlib import Path
 from typing import Any, ClassVar, Generic, TypedDict, TypeVar
 
 from huginn.context import Context
-from huginn.testcase import CommandSupportResult, LearningTestCase
+from huginn.testcase import (
+    CommandSupportResult,
+    LearningTestCase,
+    message_names_device,
+)
 from huginn.utils.commands import is_command_unsupported
 
 VolatileParametersT = TypeVar("VolatileParametersT", bound=Mapping[str, object])
@@ -253,6 +257,22 @@ class VolatileLearningTestCase(
         record a fail.
         """
 
+    def allows_missing_series(
+        self,
+        *,
+        parameters: VolatileParametersT,
+        device_name: str,
+        prior: dict[str, Any],
+        context: Context,
+    ) -> bool:
+        """Return whether the series in ``prior`` may be absent this time.
+
+        Called for each series observed earlier in the run that the device
+        didn't yield now. ``False`` (the default) records FAILED, ``True``
+        records INFO.
+        """
+        return False
+
     def build_first_observation_message(self, device_name: str) -> str:
         """Result message for the first execution in a run (no prior)."""
         return (
@@ -285,6 +305,68 @@ class VolatileLearningTestCase(
             f"failed comparison: prior={prior['raw']!r}, "
             f"current={current.raw!r}"
         )
+
+    def build_missing_message(
+        self,
+        *,
+        device_name: str,
+        series_key: str,
+        prior: dict[str, Any],
+    ) -> str:
+        """Result message when an earlier series has no current observation."""
+        return (
+            f"{device_name}'s {self.SERIES_PREFIX} for '{series_key}' "
+            f"is missing: prior={prior['raw']!r}, no current observation"
+        )
+
+    def _report_missing_series(
+        self,
+        *,
+        parameters: VolatileParametersT,
+        device_name: str,
+        prior_observations: dict[str, dict[str, Any]],
+        observed: set[str],
+        context: Context,
+    ) -> bool:
+        """Report the device's earlier series not observed now.
+
+        Returns whether any of them failed. A device the job reported as
+        ERRORED is skipped: its output couldn't be read, so an absent series
+        says nothing about the device.
+        """
+        from huginn.enums import ResultStatus  # local import to avoid cycles
+
+        prefix = f"{device_name}::"
+        missing = {
+            series: prior
+            for series, prior in prior_observations.items()
+            if series.startswith(prefix) and series not in observed
+        }
+        if not missing or any(
+            check.status == ResultStatus.ERRORED.value
+            and message_names_device(check.message, device_name)
+            for check in context.results.checks
+        ):
+            return False
+
+        failed = False
+        for series, prior in missing.items():
+            allowed = self.allows_missing_series(
+                parameters=parameters,
+                device_name=device_name,
+                prior=prior,
+                context=context,
+            )
+            failed = failed or not allowed
+            context.results.add_result(
+                ResultStatus.INFO if allowed else ResultStatus.FAILED,
+                self.build_missing_message(
+                    device_name=device_name,
+                    series_key=series.removeprefix(prefix),
+                    prior=prior,
+                ),
+            )
+        return failed
 
     async def compare_state(
         self,
@@ -343,9 +425,17 @@ class VolatileLearningTestCase(
                 )
                 state["has_failures"] = True
 
+        observed = {record["series"] for record in new_records}
         for device in context.targets:
+            missing_failed = self._report_missing_series(
+                parameters=expected,
+                device_name=device.name,
+                prior_observations=prior_observations,
+                observed=observed,
+                context=context,
+            )
             state = per_device_state.get(device.name)
-            if state is None:
+            if state is None or missing_failed:
                 continue
             if not state["has_prior"]:
                 context.results.add_result(
@@ -495,6 +585,18 @@ class OperatorVolatileLearningTestCase(
         if operator == _OPERATOR_ANY:
             return True
         return apply_operator(operator, observation.value, prior["value"])
+
+    def allows_missing_series(
+        self,
+        *,
+        parameters: OperatorVolatileParameters,
+        device_name: str,
+        prior: dict[str, Any],
+        context: Context,
+    ) -> bool:
+        """Allow it where every comparison passes: ``"any"`` or no operator."""
+        device_params = parameters["devices"].get(device_name)
+        return device_params is None or device_params["operator"] == _OPERATOR_ANY
 
     def build_failure_message(
         self,
