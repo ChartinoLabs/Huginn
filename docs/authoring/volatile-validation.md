@@ -67,7 +67,8 @@ class VerifyBgpNeighborKeepalivesSentIncreasing(OperatorVolatileLearningTestCase
         "- Pass when each neighbor's keepalives sent count satisfies the "
         "comparison operator relative to the prior observation.\n"
         "- Pass without comparing when this is the first observation in the run.\n"
-        "- Fail if any count violates the comparison operator."
+        "- Fail if any count violates the comparison operator, or a neighbor "
+        "observed earlier in the run is missing."
     )
 
     SERIES_PREFIX = "bgp-neighbor-keepalives-sent"
@@ -175,9 +176,18 @@ Pass `use_cache=False` to `context.broker.execute(...)` in `gather_observations`
 
 Skip an observation if the underlying parsed value is missing rather than yielding an `Observation` with a sentinel value.
 
+#### Series that disappear
+
+If a series was observed earlier in the run but its device doesn't yield it now, the base class records a FAILED result naming the series, and does so at every later boundary until the series returns. Two cases differ:
+
+- With the `"any"` operator, or for a device missing from the parameter file, the result is INFO, so it doesn't fail the test.
+- If `gather_observations` recorded an ERRORED result whose message starts with the device name, that device's missing series aren't reported, because its output couldn't be read.
+
+If a scenario removes the object on purpose, set the device's operator to `"any"` in the later variants or leave the job out of those groups, and check the removal with a separate job.
+
 #### Targets with no observations
 
-The base class only reports on devices that produced at least one observation. A device that yields none records no result at all, and if no device yields anything, the test PASSES with no checks. If an empty result means the job does not apply, or that something is wrong, record it yourself in `gather_observations`. Start the message with the device name:
+A device that yields no observations, and had none earlier in the run, records no result at all. If that is true of every device, the test PASSES with no checks. If an empty result means the job does not apply, or that something is wrong, record it yourself in `gather_observations`. Start the message with the device name:
 
 ```python
 from huginn import ResultStatus
@@ -225,7 +235,7 @@ A device that is missing from the parameter file always passes. Any other operat
 
 To use a different operator for one phase boundary, create a post-change variant with [Parameter Reconciliation](../reference/reconcile.md), then hand-edit `devices.<device>.operator` in the variant's copied parameter file. For example, a scenario that resets BGP sessions on `r1` sets `r1` to `lt` (the post-change uptime is *less than* the pre-change uptime). Do not re-learn the variant: re-learning overwrites every device's operator with `DEFAULT_OPERATOR` again.
 
-The `"any"` operator is special - observations are still recorded in the chain, but comparisons always pass. Use `"any"` at phase boundaries where the impact on individual series is heterogeneous (e.g., a disruption that resets some sessions but not others).
+The `"any"` operator is special - observations are still recorded in the chain, but comparisons always pass and a missing series is only reported as INFO. Use `"any"` at phase boundaries where the impact on individual series is heterogeneous (e.g., a disruption that resets some sessions but not others).
 
 ## Series identity discipline
 
@@ -247,22 +257,25 @@ The base class does not bypass the cache for you. `gather_observations` issues i
 - **Don't use `series`, `value`, `raw`, or `device` as `extra` keys.** `extra` is merged over those fields in the observation record, so `extra={"value": ...}` replaces the value that later comparisons read. The run metadata fields (`timestamp`, `test_id`, `scenario`, `phase`, `test_case_group`) are written last and override `extra`.
 - **Don't yield observations whose `value` is not directly comparable with `gte` / `lt`.** If the underlying value is a duration string, parse it to seconds first. If it's a string with no ordinal relationship, this archetype is not the right fit.
 - **Don't compose `series_key` from values that change as a side effect of the job's own execution.** The series identity must survive across phase boundaries unchanged.
+- **Don't share a `SERIES_PREFIX` between jobs that yield different `series_key`s for the same device.** Each job would report the other's series as missing.
 - **Don't expect the first observation in a run to compare against anything.** It establishes the baseline for the chain. The framework records it and reports PASSED without comparing. Subsequent observations in the same run compare against the most recent prior observation.
 
 ## Custom comparison schemes
 
 `OperatorVolatileLearningTestCase` and its parameter types, `OperatorVolatileParameters` and `OperatorVolatileDeviceParameters`, cover the single-operator model. For anything else, such as tolerance bands or per-series operators, inherit from `VolatileLearningTestCase[<YourParameters>]` directly. It owns the observation log and `compare_state`, and leaves the rest to you:
 
-| Hook                                                                | Required | Purpose                                                                            |
-| ------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------- |
-| `SERIES_PREFIX`                                                     | Yes      | Names the observation log. Class definition fails with `TypeError` if it is empty. |
-| `gather_state(context)`                                             | Yes      | Returns the parameters to persist in learning mode, in your own schema.            |
-| `gather_observations(context)`                                      | Yes      | Returns the current `Observation` objects.                                         |
-| `passes_comparison(*, parameters, observation, prior, context)`     | Yes      | Returns `True` if `observation` is acceptable given the `prior` record (a dict).   |
-| `check_command_support(context)`                                    | No       | Defaults to treating every target as applicable.                                   |
-| `build_first_observation_message(device_name)`                      | No       | Message for a device's PASSED result when it has no prior observation in the run.  |
-| `build_success_message(device_name)`                                | No       | Message for a device's PASSED result when all its observations pass.               |
-| `build_failure_message(*, device_name, series_key, prior, current)` | No       | Message for each FAILED observation.                                               |
+| Hook                                                                | Required | Purpose                                                                                       |
+| ------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------- |
+| `SERIES_PREFIX`                                                     | Yes      | Names the observation log. Class definition fails with `TypeError` if it is empty.            |
+| `gather_state(context)`                                             | Yes      | Returns the parameters to persist in learning mode, in your own schema.                       |
+| `gather_observations(context)`                                      | Yes      | Returns the current `Observation` objects.                                                    |
+| `passes_comparison(*, parameters, observation, prior, context)`     | Yes      | Returns `True` if `observation` is acceptable given the `prior` record (a dict).              |
+| `check_command_support(context)`                                    | No       | Defaults to treating every target as applicable.                                              |
+| `allows_missing_series(*, parameters, device_name, prior, context)` | No       | Returns `True` to report a missing series as INFO. Defaults to `False`, which reports FAILED. |
+| `build_missing_message(*, device_name, series_key, prior)`          | No       | Message for each missing series.                                                              |
+| `build_first_observation_message(device_name)`                      | No       | Message for a device's PASSED result when it has no prior observation in the run.             |
+| `build_success_message(device_name)`                                | No       | Message for a device's PASSED result when all its observations pass.                          |
+| `build_failure_message(*, device_name, series_key, prior, current)` | No       | Message for each FAILED observation.                                                          |
 
 Read [Volatile Parameters](../design/volatile-parameters.md) before designing a custom scheme.
 
