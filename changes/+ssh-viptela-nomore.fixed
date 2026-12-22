@@ -1,1 +1,0 @@
-Run SD-WAN controller (`viptela`) commands with `| nomore`: they still paged long output after `paginate false`, so commands such as `show control local-properties` timed out.

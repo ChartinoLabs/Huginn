@@ -1,1 +1,0 @@
-Fixed `HTTPBroker` misclassifying `aiohttp` total request timeouts as `OperationError` or `ConnectionError` instead of `TimeoutError` across GET, edit, and APIC login requests.

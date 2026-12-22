@@ -1,1 +1,0 @@
-Fixed `huginn import` and `plan_writer` to discover group and scenario files recursively, batch YAML reads and writes for target updates and group creation, and avoid corrupting targets when multiple test cases share the same job.

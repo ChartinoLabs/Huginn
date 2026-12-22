@@ -1,1 +1,0 @@
-Fixed transport and session leaks in `SSHBroker`, `NETCONFBroker`, and `HTTPBroker` on failed open, disconnect errors, repeat connect calls, and wedged Scrapli reconnects.

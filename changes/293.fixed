@@ -1,1 +1,0 @@
-Volatile checks now report a series that was observed earlier in the run but is missing now, instead of passing without mentioning it. The result is `FAILED`, or `INFO` under the `any` operator, and repeats until the series returns.

@@ -4,6 +4,43 @@ All notable changes to Huginn are documented in this file.
 
 <!-- towncrier release notes start -->
 
+## 0.11.0 - 2026-12-22
+
+### Added
+
+- Overhauled CLI output with stacked progress bars (`Output.progress()`), structured summary tables and failure callouts (`Output.result()`), a Rich `Live`/`Layout` split panel for `--show-logs`, `--no-color` / `NO_COLOR` support across all commands, `--verbose` on `run`, and `--legacy-output` opt-in for the prior flat timestamped output style. ([#79](https://github.com/ChartinoLabs/Huginn/pull/79))
+
+### Changed
+
+- Some runs that passed on 0.10.1 can now fail or be reported as blocked or skipped. Volatile checks fail when something they tracked disappears, and aborted hooks and runs with nothing passing no longer count as passed.
+
+### Fixed
+
+- Volatile checks now report a series that was observed earlier in the run but is missing now, instead of passing without mentioning it. The result is `FAILED`, or `INFO` under the `any` operator, and repeats until the series returns. ([#293](https://github.com/ChartinoLabs/Huginn/pull/293))
+- Disabled Rich markup parsing for raw device output in `huginn execute` and dynamic table cells in `huginn run` and `huginn validate` so bracketed strings such as `[/configure router]` render verbatim instead of raising `MarkupError`.
+- Fix LearningTestCase N/A reason matching to require a delimiter boundary after the device name so similarly prefixed devices like leaf-1 and leaf-10 do not collide.
+- Fixed Netmiko host-key verification so setting `ssh_known_hosts_file` to a file path pins verification to that file instead of letting `~/.ssh/known_hosts` take precedence, and `auth_strict_key: false` skips loading host-key files by default.
+- Fixed Netmiko interactive SSH commands to disable command echo verification for hidden inputs, escape literal prompt metacharacters, treat empty prompt expectations as the default device prompt, and translate `timeout_ops` to `read_timeout`.
+- Fixed RuntimeBroker single-flight command and connection handling so cancelled waiters no longer poison subsequent calls or cancel siblings, cache invalidation prevents stale in-flight writes, and cache hits return isolated copies marked as cached.
+- Fixed `HTTPBroker` misclassifying `aiohttp` total request timeouts as `OperationError` or `ConnectionError` instead of `TimeoutError` across GET, edit, and APIC login requests.
+- Fixed `NETCONFBroker` silently succeeding on `<rpc-error>` responses in `execute`, `get`, `lock`, `unlock`, `commit`, and `discard_changes`, and raised `TimeoutError` consistently on `ScrapliTimeout` across datastore operations.
+- Fixed `execute_commands()` to connect each device only to the brokers its specs request and to run connections and command executions concurrently across devices and brokers while preserving deterministic output order.
+- Fixed `huginn import` and `plan_writer` to discover group and scenario files recursively, batch YAML reads and writes for target updates and group creation, and avoid corrupting targets when multiple test cases share the same job.
+- Fixed `huginn prune` to scope full-test pruning per test case group and aggregate applicability across all executions of multi-group test cases so passing tests in other groups are preserved.
+- Fixed learning-mode execution caching to key by resolved target devices, skip caching SKIPPED and ERRORED outcomes, and reject conflicting non-empty target sets for the same test ID both during validation and at runtime.
+- Fixed status rollup so mid-run `HookAbort` blocks roll up to `blocked` instead of `passed`, and mixed `skipped` and `not_applicable` outcomes with no passing tests or checks roll up to `skipped` instead of `passed`.
+- Fixed test plan filtering so groups and test cases belonging only to excluded scenarios or phases are pruned before validation and execution.
+- Fixed transport and session leaks in `SSHBroker`, `NETCONFBroker`, and `HTTPBroker` on failed open, disconnect errors, repeat connect calls, and wedged Scrapli reconnects.
+- Register file-based job modules in sys.modules under unique path-derived names so jobs using `from __future__ import annotations` and `@dataclass` load without crashing or colliding across directories.
+- Run SD-WAN controller (`viptela`) commands with `| nomore`: they still paged long output after `paginate false`, so commands such as `show control local-properties` timed out.
+- Sanitized rendered Markdown in HTML test-case detail reports with `nh3` to prevent stored XSS from untrusted metadata content.
+- Validated test plan identifiers (`test_id`, `group_id`, `phase_name`, `scenario_id`, and CLI `--group`) and enforced directory containment when reading or writing parameter and plan files to prevent path traversal and crashes.
+
+### Internal
+
+- Standardized the documentation style guide across Huginn and Muninn.
+
+
 ## 0.10.1 - 2026-12-16
 
 ### Fixed
