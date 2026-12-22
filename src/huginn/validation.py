@@ -33,6 +33,8 @@ from huginn.runtime_broker import RuntimeBrokerError, normalize_broker_key
 from huginn.testcase import TestCase
 from huginn.unknown_keys import UNKNOWN_KEY_WARNING_CODE, UnknownKeyWarning
 
+CONFLICTING_TEST_TARGETS_ERROR_CODE = "conflicting_test_targets"
+
 
 @dataclass
 class ValidationCase:
@@ -157,6 +159,12 @@ async def validate_inputs(
         output=output,
     )
     errors.extend(target_errors)
+    errors.extend(
+        _conflicting_target_issues(
+            test_cases=test_cases,
+            output=output,
+        )
+    )
     warnings.extend(target_warnings)
     warnings.extend(
         _redundant_test_case_issues(
@@ -302,6 +310,50 @@ def _collect_target_validations(
                     )
 
     return test_cases, warnings, errors
+
+
+def _conflicting_target_issues(
+    *,
+    test_cases: list[ValidationCase],
+    output: Output | None,
+) -> list[ValidationIssue]:
+    """Report test IDs that resolve to different non-empty target sets."""
+    placements_by_test_id: dict[str, dict[frozenset[str], list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for case in test_cases:
+        if not case.targets:
+            continue
+        target_set = frozenset(case.targets)
+        location = f"{case.scenario}/{case.phase}/{case.group}"
+        placements_by_test_id[case.test_id][target_set].append(location)
+
+    issues: list[ValidationIssue] = []
+    for test_id, by_target_set in placements_by_test_id.items():
+        if len(by_target_set) < 2:
+            continue
+        details = "; ".join(
+            f"{', '.join(locations)} -> {sorted(target_set)}"
+            for target_set, locations in by_target_set.items()
+        )
+        message = (
+            f"Test case '{test_id}' resolves to conflicting non-empty target "
+            f"device sets: {details}. Learned parameters are stored per test ID, "
+            "so distinct target sets must use distinct test IDs."
+        )
+        log_warning(
+            output,
+            "Validation conflicting test targets",
+            test_id=test_id,
+            target_sets=[sorted(target_set) for target_set in by_target_set],
+        )
+        issues.append(
+            ValidationIssue(
+                code=CONFLICTING_TEST_TARGETS_ERROR_CODE,
+                message=message,
+            )
+        )
+    return issues
 
 
 def _redundant_test_case_issues(

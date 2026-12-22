@@ -120,6 +120,17 @@ class _PhaseBlock:
     kind: BlockKind
 
 
+@dataclass(frozen=True)
+class _LearningCacheEntry:
+    """Cached learning-mode execution scoped to its resolved target device set."""
+
+    target_names: frozenset[str]
+    task: asyncio.Task[ExecutedTestCase]
+
+
+_LearningExecutionCache = dict[str, _LearningCacheEntry]
+
+
 async def run_test_plan(
     *,
     mode: ExecutionMode,
@@ -567,7 +578,7 @@ async def _execute_scenarios(
         scenario_count=len(test_plan.scenarios),
     )
     executed_scenarios: list[ExecutedScenario] = []
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None = None
+    learning_execution_cache: _LearningExecutionCache | None = None
     if mode == ExecutionMode.LEARNING:
         learning_execution_cache = {}
     for scenario in test_plan.scenarios.values():
@@ -608,7 +619,7 @@ async def _execute_scenario(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> ExecutedScenario:
@@ -712,7 +723,7 @@ async def _execute_ready_phase(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
     block: _PhaseBlock | None,
@@ -783,7 +794,7 @@ async def _run_phase(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> ExecutedPhase:
@@ -968,7 +979,7 @@ async def _execute_phase(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> ExecutedPhase:
@@ -1037,7 +1048,7 @@ async def _execute_phase_groups_serial(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> list[ExecutedTestCaseGroup]:
@@ -1077,7 +1088,7 @@ async def _execute_phase_groups_parallel(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> list[ExecutedTestCaseGroup]:
@@ -1129,7 +1140,7 @@ async def _execute_group_with_optional_semaphore(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> tuple[int, ExecutedTestCaseGroup]:
@@ -1190,7 +1201,7 @@ async def _execute_group(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> ExecutedTestCaseGroup:
@@ -1270,7 +1281,7 @@ async def _run_group(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> ExecutedTestCaseGroup:
@@ -1350,7 +1361,7 @@ async def _execute_group_tests_serial(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> list[ExecutedTestCase]:
@@ -1395,7 +1406,7 @@ async def _execute_group_tests_parallel(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> list[ExecutedTestCase]:
@@ -1451,7 +1462,7 @@ async def _execute_test_case_with_optional_semaphore(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> tuple[int, ExecutedTestCase]:
@@ -1850,7 +1861,7 @@ async def _execute_test_case(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
     hooks: RunHooks,
 ) -> ExecutedTestCase:
@@ -1933,7 +1944,7 @@ async def _run_test_case(
     parameters_dir: Path,
     output_dir: Path,
     data_model: Mapping[str, object] | None,
-    learning_execution_cache: dict[str, asyncio.Task[ExecutedTestCase]] | None,
+    learning_execution_cache: _LearningExecutionCache | None,
     output: Output | None,
 ) -> ExecutedTestCase:
     """Execute one test case, reusing an earlier execution in learning mode."""
@@ -1953,10 +1964,39 @@ async def _run_test_case(
             output=output,
         )
 
-    cached_execution = learning_execution_cache.get(definition.test_id)
+    targets, target_error = _resolve_targets(
+        testbed=testbed,
+        phase=phase,
+        group=group,
+        test_case=definition,
+    )
+    if (
+        target_error is not None
+        or not targets
+        or planned.planning_error is not None
+        or planned.skip_reason is not None
+    ):
+        return await _execute_test_case_once(
+            scenario_name=scenario_name,
+            phase=phase,
+            group=group,
+            definition=definition,
+            planned=planned,
+            mode=mode,
+            testbed=testbed,
+            broker=broker,
+            parameters_dir=parameters_dir,
+            output_dir=output_dir,
+            data_model=data_model,
+            output=output,
+            resolved_targets=(targets, target_error),
+        )
+
+    target_key = frozenset(device.name for device in targets)
+    cached_entry = learning_execution_cache.get(definition.test_id)
     reused = False
-    if cached_execution is None:
-        cached_execution = asyncio.create_task(
+    if cached_entry is None:
+        task = asyncio.create_task(
             _execute_test_case_once(
                 scenario_name=scenario_name,
                 phase=phase,
@@ -1970,9 +2010,41 @@ async def _run_test_case(
                 output_dir=output_dir,
                 data_model=data_model,
                 output=output,
+                resolved_targets=(targets, target_error),
             )
         )
-        learning_execution_cache[definition.test_id] = cached_execution
+        cached_entry = _LearningCacheEntry(target_names=target_key, task=task)
+        learning_execution_cache[definition.test_id] = cached_entry
+    elif cached_entry.target_names != target_key:
+        error = _format_conflicting_learning_targets_error(
+            test_id=definition.test_id,
+            learned_targets=cached_entry.target_names,
+            current_targets=target_key,
+        )
+        log_warning(
+            output,
+            "Conflicting targets for test case in learning mode",
+            scenario=scenario_name,
+            phase=phase.identifier,
+            group=group.identifier,
+            test_id=definition.test_id,
+            learned_targets=sorted(cached_entry.target_names),
+            current_targets=sorted(target_key),
+        )
+        _emit_test_result(
+            output,
+            definition,
+            status=ResultStatus.ERRORED.value,
+            detail=error,
+        )
+        return _errored_test_case(
+            scenario_name=scenario_name,
+            phase_name=phase.identifier,
+            group_name=group.identifier,
+            definition=definition,
+            error=error,
+            error_code=ErrorCode.VALIDATION_ERROR,
+        )
     else:
         _emit_legacy_status(
             output,
@@ -1992,7 +2064,24 @@ async def _run_test_case(
         )
         reused = True
 
-    executed_test_case = await cached_execution
+    try:
+        executed_test_case = await cached_entry.task
+    except BaseException:
+        if (
+            not reused
+            and learning_execution_cache.get(definition.test_id) is cached_entry
+        ):
+            learning_execution_cache.pop(definition.test_id, None)
+        raise
+
+    if (
+        not reused
+        and executed_test_case.status
+        in {ResultStatus.SKIPPED.value, ResultStatus.ERRORED.value}
+        and learning_execution_cache.get(definition.test_id) is cached_entry
+    ):
+        learning_execution_cache.pop(definition.test_id, None)
+
     if reused and output is not None and output.active_progress is not None:
         output.active_progress.advance_phase(1, outcome=executed_test_case.status)
     return _clone_executed_test_case_for_location(
@@ -2000,6 +2089,22 @@ async def _run_test_case(
         scenario_name=scenario_name,
         phase_name=phase.identifier,
         group_name=group.identifier,
+    )
+
+
+def _format_conflicting_learning_targets_error(
+    *,
+    test_id: str,
+    learned_targets: frozenset[str],
+    current_targets: frozenset[str],
+) -> str:
+    """Build an actionable error message for conflicting learning target sets."""
+    return (
+        f"Test case '{test_id}' resolved to conflicting target device sets in "
+        f"learning mode: already learned for {sorted(learned_targets)}, "
+        f"cannot also learn for {sorted(current_targets)}. "
+        "Learned parameters are stored per test ID, so distinct target sets "
+        "must use distinct test IDs."
     )
 
 
@@ -2017,6 +2122,7 @@ async def _execute_test_case_once(
     output_dir: Path,
     data_model: Mapping[str, object] | None,
     output: Output | None,
+    resolved_targets: tuple[list[Device], str | None] | None = None,
 ) -> ExecutedTestCase:
     _emit_legacy_status(
         output, f"Starting test: {definition.test_id} ({definition.title})"
@@ -2033,12 +2139,15 @@ async def _execute_test_case_once(
         test_id=definition.test_id,
         mode=mode.value,
     )
-    targets, target_error = _resolve_targets(
-        testbed=testbed,
-        phase=phase,
-        group=group,
-        test_case=definition,
-    )
+    if resolved_targets is None:
+        targets, target_error = _resolve_targets(
+            testbed=testbed,
+            phase=phase,
+            group=group,
+            test_case=definition,
+        )
+    else:
+        targets, target_error = resolved_targets
     if target_error is not None:
         log_warning(
             output,

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from huginn.cli import app
@@ -401,6 +402,165 @@ def test_validate_rejects_invalid_test_id_pattern_as_usage_error(
     normalized_output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     assert "Invalid value for '--test-id-pattern'" in normalized_output
     assert "unterminated character set" in normalized_output
+
+
+def test_validate_flags_conflicting_non_empty_targets_for_same_test_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate reports an error when one test ID resolves to distinct target sets."""
+    _stage_runner_fixture(tmp_path, "target_selectors")
+    plan = {
+        "test_cases": {
+            "1.0.0": {
+                "title": "Shared test case",
+                "job": "jobs/test_verify_targets.py",
+            }
+        },
+        "test_case_groups": {
+            "group-a": {"tests": ["1.0.0"], "target": {"devices": ["leaf-01"]}},
+            "group-b": {
+                "tests": ["1.0.0"],
+                "target": {"devices": ["leaf-02", "spine-01"]},
+            },
+        },
+        "scenarios": {
+            "scenario-1": {
+                "phases": {
+                    "phase-1": {"test_case_groups": ["group-a"]},
+                    "phase-2": {"test_case_groups": ["group-b"]},
+                }
+            }
+        },
+    }
+    (tmp_path / "test_plan.yaml").write_text(yaml.safe_dump(plan), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "validate",
+            "--testbed",
+            str(tmp_path / "testbed.yaml"),
+            "--plan",
+            str(tmp_path / "test_plan.yaml"),
+        ],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 3
+    report = _load_validate_report(tmp_path)
+    assert report["valid"] is False
+    assert [error["code"] for error in report["errors"]] == ["conflicting_test_targets"]
+    message = report["errors"][0]["message"]
+    assert "1.0.0" in message
+    assert "scenario-1/phase-1/group-a" in message
+    assert "['leaf-01']" in message
+    assert "scenario-1/phase-2/group-b" in message
+    assert "['leaf-02', 'spine-01']" in message
+
+
+def test_validate_allows_identical_target_sets_for_same_test_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate passes when one test ID resolves to the same target set everywhere."""
+    _stage_runner_fixture(tmp_path, "target_selectors")
+    plan = {
+        "test_cases": {
+            "1.0.0": {
+                "title": "Shared test case",
+                "job": "jobs/test_verify_targets.py",
+            }
+        },
+        "test_case_groups": {
+            "group-a": {
+                "tests": ["1.0.0"],
+                "target": {"devices": ["leaf-01", "leaf-02"]},
+            },
+            "group-b": {
+                "tests": ["1.0.0"],
+                "target": {"devices": ["leaf-02", "leaf-01"]},
+            },
+        },
+        "scenarios": {
+            "scenario-1": {
+                "phases": {
+                    "phase-1": {"test_case_groups": ["group-a"]},
+                    "phase-2": {"test_case_groups": ["group-b"]},
+                }
+            }
+        },
+    }
+    (tmp_path / "test_plan.yaml").write_text(yaml.safe_dump(plan), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "validate",
+            "--testbed",
+            str(tmp_path / "testbed.yaml"),
+            "--plan",
+            str(tmp_path / "test_plan.yaml"),
+        ],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    report = _load_validate_report(tmp_path)
+    assert report["valid"] is True
+    assert report["errors"] == []
+
+
+def test_validate_ignores_empty_target_placement_for_conflict_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty-target placement does not conflict with a non-empty placement."""
+    _stage_runner_fixture(tmp_path, "target_selectors")
+    plan = {
+        "test_cases": {
+            "1.0.0": {
+                "title": "Shared test case",
+                "job": "jobs/test_verify_targets.py",
+            }
+        },
+        "test_case_groups": {
+            "empty-group": {"tests": ["1.0.0"], "target": {"os": ["iosxe"]}},
+            "valid-group": {"tests": ["1.0.0"], "target": {"devices": ["leaf-01"]}},
+        },
+        "scenarios": {
+            "scenario-1": {
+                "phases": {
+                    "phase-1": {"test_case_groups": ["empty-group"]},
+                    "phase-2": {"test_case_groups": ["valid-group"]},
+                }
+            }
+        },
+    }
+    (tmp_path / "test_plan.yaml").write_text(yaml.safe_dump(plan), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "validate",
+            "--testbed",
+            str(tmp_path / "testbed.yaml"),
+            "--plan",
+            str(tmp_path / "test_plan.yaml"),
+        ],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0
+    report = _load_validate_report(tmp_path)
+    assert report["valid"] is True
+    assert report["errors"] == []
+    assert any(
+        "has no matched targets" in warning["message"] for warning in report["warnings"]
+    )
 
 
 def _stage_runner_fixture(tmp_path: Path, fixture_name: str) -> None:
