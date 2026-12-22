@@ -2,6 +2,7 @@
 
 import abc
 import sys
+import typing
 from pathlib import Path
 from types import ModuleType
 
@@ -185,16 +186,158 @@ def test_load_test_case_class_file_path_import_time_error_raises(
     assert str(tmp_path / "broken.py") in str(exc_info.value)
     assert expected in str(exc_info.value)
     assert exc_info.value.__cause__ is not None
-    assert "huginn_user_job_broken" not in sys.modules
+    assert not any(name.startswith("huginn_user_job_broken") for name in sys.modules)
 
 
 def test_load_test_case_class_file_path_does_not_swallow_system_exit(
     tmp_path: Path,
 ) -> None:
-    """SystemExit raised by a job file propagates unchanged."""
+    """SystemExit raised by a job file propagates unchanged and cleans up."""
     (tmp_path / "exits.py").write_text("raise SystemExit(7)\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         load_test_case_class(job="exits.py", project_root=tmp_path)
+    assert not any(name.startswith("huginn_user_job_exits") for name in sys.modules)
+
+
+def test_load_test_case_class_supports_future_annotations_and_dataclass(
+    tmp_path: Path,
+) -> None:
+    """File jobs using future annotations and @dataclass load and resolve hints."""
+    job_file = tmp_path / "verify_bgp_dataclass.py"
+    job_file.write_text(
+        "from __future__ import annotations\n"
+        "\n"
+        "from dataclasses import dataclass\n"
+        "from typing import ClassVar\n"
+        "\n"
+        "from huginn import TestCase\n"
+        "\n"
+        "\n"
+        "@dataclass(slots=True)\n"
+        "class BgpPeer:\n"
+        '    kind: ClassVar[str] = "bgp"\n'
+        "    address: str\n"
+        "    asn: int\n"
+        "    backup: BgpPeer | None = None\n"
+        "\n"
+        "\n"
+        "class VerifyBgpDataclass(TestCase):\n"
+        "    PEER_CLASS = BgpPeer\n"
+        "\n"
+        "    async def setup(self, context: object) -> None:\n"
+        "        return None\n"
+        "\n"
+        "    async def test(self, context: object) -> None:\n"
+        '        peer = BgpPeer(address="192.0.2.1", asn=65001)\n'
+        "        assert peer.address\n"
+        "\n"
+        "    async def cleanup(self, context: object) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+
+    loaded = load_test_case_class(job="verify_bgp_dataclass.py", project_root=tmp_path)
+    try:
+        assert loaded.__name__ == "VerifyBgpDataclass"
+        assert loaded.__module__ in sys.modules
+
+        peer_cls = vars(loaded)["PEER_CLASS"]
+        peer = peer_cls(address="192.0.2.1", asn=65001)
+        assert peer.address == "192.0.2.1"
+        assert peer.asn == 65001
+        assert peer.kind == "bgp"
+        assert peer.backup is None
+
+        hints = typing.get_type_hints(peer_cls)
+        assert hints == {
+            "kind": typing.ClassVar[str],
+            "address": str,
+            "asn": int,
+            "backup": peer_cls | None,
+        }
+    finally:
+        sys.modules.pop(loaded.__module__, None)
+
+
+def test_load_test_case_class_same_filename_different_dirs_do_not_collide(
+    tmp_path: Path,
+) -> None:
+    """File jobs with identical basenames in separate folders get distinct modules."""
+    iosxe_dir = tmp_path / "iosxe"
+    nxos_dir = tmp_path / "nxos"
+    iosxe_dir.mkdir()
+    nxos_dir.mkdir()
+
+    (iosxe_dir / "bgp.py").write_text(
+        "from huginn import TestCase\n"
+        "\n"
+        'PLATFORM = "iosxe"\n'
+        "\n"
+        "class VerifyIosxeBgp(TestCase):\n"
+        "    async def setup(self, context: object) -> None:\n"
+        "        return None\n"
+        "\n"
+        "    async def test(self, context: object) -> None:\n"
+        "        return None\n"
+        "\n"
+        "    async def cleanup(self, context: object) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+    (nxos_dir / "bgp.py").write_text(
+        "from huginn import TestCase\n"
+        "\n"
+        'PLATFORM = "nxos"\n'
+        "\n"
+        "class VerifyNxosBgp(TestCase):\n"
+        "    async def setup(self, context: object) -> None:\n"
+        "        return None\n"
+        "\n"
+        "    async def test(self, context: object) -> None:\n"
+        "        return None\n"
+        "\n"
+        "    async def cleanup(self, context: object) -> None:\n"
+        "        return None\n",
+        encoding="utf-8",
+    )
+
+    iosxe_cls = load_test_case_class(job="iosxe/bgp.py", project_root=tmp_path)
+    nxos_cls = load_test_case_class(job="nxos/bgp.py", project_root=tmp_path)
+    try:
+        assert iosxe_cls.__name__ == "VerifyIosxeBgp"
+        assert nxos_cls.__name__ == "VerifyNxosBgp"
+        assert iosxe_cls.__module__ != nxos_cls.__module__
+        assert iosxe_cls.__module__ in sys.modules
+        assert nxos_cls.__module__ in sys.modules
+        assert vars(sys.modules[iosxe_cls.__module__])["PLATFORM"] == "iosxe"
+        assert vars(sys.modules[nxos_cls.__module__])["PLATFORM"] == "nxos"
+    finally:
+        sys.modules.pop(iosxe_cls.__module__, None)
+        sys.modules.pop(nxos_cls.__module__, None)
+
+
+def test_load_test_case_class_failed_import_cleans_up_sys_modules(
+    tmp_path: Path,
+) -> None:
+    """Failed file-job imports remove their temporary sys.modules registration."""
+    job_file = tmp_path / "fails_after_registration.py"
+    job_file.write_text(
+        "import sys\n"
+        "assert __name__ in sys.modules\n"
+        'raise RuntimeError("import failed after registration")\n',
+        encoding="utf-8",
+    )
+
+    before = set(sys.modules)
+    with pytest.raises(JobLoadError, match="import failed after registration"):
+        load_test_case_class(job="fails_after_registration.py", project_root=tmp_path)
+
+    leaked = [
+        name
+        for name in set(sys.modules) - before
+        if name.startswith("huginn_user_job_fails_after_registration")
+    ]
+    assert leaked == []
 
 
 def test_load_test_case_class_module_path_import_time_error_raises(
