@@ -296,8 +296,17 @@ def format_phase_tally_line(
     if parts:
         line.append("  ")
         line.append(" · ".join(parts), style="dim")
-    if phase.status == ResultStatus.BLOCKED.value and cases and cases[0].error:
-        line.append(f" — {cases[0].error}", style="dim")
+    if phase.status == ResultStatus.BLOCKED.value:
+        blocked_reason = next(
+            (
+                case.error
+                for case in cases
+                if case.status == ResultStatus.BLOCKED.value and case.error
+            ),
+            None,
+        )
+        if blocked_reason:
+            line.append(f" — {blocked_reason}", style="dim")
     line.append(f"  ({format_duration(elapsed)})", style="dim")
     return line
 

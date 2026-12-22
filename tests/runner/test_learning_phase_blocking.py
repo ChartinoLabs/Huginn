@@ -49,7 +49,10 @@ def test_learning_mode_blocks_phases_after_a_skipped_change(
     assert (tmp_path / "parameters" / "pre-1.json").exists()
     assert not (tmp_path / "parameters" / "post-1.json").exists()
     assert not (tmp_path / "executed" / "post-1").exists()
-    summary = load_report(tmp_path)["summary"]
+    report = load_report(tmp_path)
+    summary = report["summary"]
+    assert summary["status"] == "passed"
+    assert report["scenarios"][0]["status"] == "passed"
     assert summary["blocked"] == 1
     assert summary["learning_mode_blocked"] == 1
     assert "blocked because a phase" in (result.stdout)

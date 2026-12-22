@@ -213,6 +213,13 @@ def test_abort_at_phase_start_blocks_it_and_every_later_phase(
     assert _Aborter.events[-2:] == [("scenario_end", "scenario-1"), ("run_end", "")]
     phases = _run_json(tmp_path)["scenarios"][0]["phases"]
     assert [phase["status"] for phase in phases] == ["passed", "blocked", "blocked"]
+    report = _run_json(tmp_path)
+    assert report["scenarios"][0]["status"] == "blocked"
+    assert report["summary"]["status"] == "blocked"
+    run_end_payload = next(p for e, p in _Aborter.payloads if e == "run_end")
+    assert run_end_payload["status"] == "blocked"
+    assert "Run BLOCKED" in result.stdout
+    assert "Run PASS" not in result.stdout
 
 
 def test_abort_at_test_case_start_blocks_it_and_later_test_cases(
@@ -224,8 +231,9 @@ def test_abort_at_test_case_start_blocks_it_and_later_test_cases(
     stage_plan(tmp_path, _two_phases())
     stage_serial_group(tmp_path)
 
-    run_cli(tmp_path, monkeypatch)
+    result = run_cli(tmp_path, monkeypatch)
 
+    assert result.exit_code == 1
     status = {test_id: case["status"] for test_id, case in cases(tmp_path).items()}
     assert status == {
         "passed-1": "passed",
@@ -244,6 +252,29 @@ def test_abort_at_test_case_start_blocks_it_and_later_test_cases(
     blocked_end = [p for e, p in _Aborter.payloads if e == "test_case_end"][1]
     assert blocked_end["status"] == "blocked"
     assert blocked_end["block_kind"] == "hook_abort"
+
+    report = _run_json(tmp_path)
+    assert report["summary"]["status"] == "blocked"
+    scenario = report["scenarios"][0]
+    assert scenario["status"] == "blocked"
+    pre_phase, post_phase = scenario["phases"]
+    assert pre_phase["status"] == "blocked"
+    assert pre_phase["test_case_groups"][0]["status"] == "blocked"
+    assert post_phase["status"] == "blocked"
+    assert next(p for e, p in _Aborter.payloads if e == "group_end")["status"] == (
+        "blocked"
+    )
+    assert next(p for e, p in _Aborter.payloads if e == "phase_end")["status"] == (
+        "blocked"
+    )
+    assert next(p for e, p in _Aborter.payloads if e == "scenario_end")["status"] == (
+        "blocked"
+    )
+    assert next(p for e, p in _Aborter.payloads if e == "run_end")["status"] == (
+        "blocked"
+    )
+    assert "Run BLOCKED" in result.stdout
+    assert "Run PASS" not in result.stdout
 
 
 def test_abort_at_group_start_blocks_the_group(
@@ -290,7 +321,14 @@ def test_fail_fast_abort_on_failure(
     assert all_cases["passed-3"]["error"] == (
         "Run aborted by hook 'testbed-lock': Fail fast"
     )
-    assert _run_json(tmp_path)["aborted"]["event"] == "on_failure"
+    report = _run_json(tmp_path)
+    assert report["aborted"]["event"] == "on_failure"
+    assert report["summary"]["status"] == "failed"
+    assert report["scenarios"][0]["status"] == "failed"
+    assert report["scenarios"][0]["phases"][0]["status"] == "failed"
+    assert report["scenarios"][0]["phases"][0]["test_case_groups"][0]["status"] == (
+        "failed"
+    )
 
 
 def test_parallel_siblings_finish_and_later_items_are_blocked(
