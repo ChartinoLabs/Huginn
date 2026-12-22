@@ -1,0 +1,1 @@
+Fixed `execute_commands()` to connect each device only to the brokers its specs request and to run connections and command executions concurrently across devices and brokers while preserving deterministic output order.
