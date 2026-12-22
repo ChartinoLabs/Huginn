@@ -1,0 +1,1 @@
+Register file-based job modules in sys.modules under unique path-derived names so jobs using `from __future__ import annotations` and `@dataclass` load without crashing or colliding across directories.

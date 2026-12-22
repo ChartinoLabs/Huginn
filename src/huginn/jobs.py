@@ -1,5 +1,7 @@
 """Job loading utilities for test case execution."""
 
+import hashlib
+import sys
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import isabstract
@@ -65,22 +67,33 @@ def _split_job(job: str) -> tuple[str, str | None]:
     return reference, class_name
 
 
+def _user_job_module_name(path: Path) -> str:
+    digest = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:12]
+    return f"huginn_user_job_{path.stem}_{digest}"
+
+
 def _load_module_from_path(path: Path) -> ModuleType:
-    module_name = f"huginn_user_job_{path.stem}"
+    module_name = _user_job_module_name(path)
     spec = spec_from_file_location(module_name, str(path))
     if spec is None or spec.loader is None:
         raise JobLoadError(f"Unable to load job module from path: {path}")
 
     module = module_from_spec(spec)
-    # Catch Exception, not BaseException, so KeyboardInterrupt and SystemExit
-    # still propagate. The module is never added to sys.modules here, so a
-    # failed import leaves nothing behind to clean up.
+    # Register in sys.modules before executing so libraries that resolve
+    # cls.__module__ (e.g., @dataclass with future annotations,
+    # typing.get_type_hints(), pickle) find the module. Clean up on any
+    # failure, including BaseException, while only translating Exception
+    # into JobLoadError so KeyboardInterrupt and SystemExit propagate.
+    sys.modules[module_name] = module
     try:
         spec.loader.exec_module(module)
-    except Exception as exc:
-        raise JobLoadError(
-            f"Error importing job file {path}: {_describe_exception(exc)}"
-        ) from exc
+    except BaseException as exc:
+        sys.modules.pop(module_name, None)
+        if isinstance(exc, Exception):
+            raise JobLoadError(
+                f"Error importing job file {path}: {_describe_exception(exc)}"
+            ) from exc
+        raise
     return module
 
 
