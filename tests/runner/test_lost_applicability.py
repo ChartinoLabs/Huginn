@@ -53,8 +53,8 @@ def test_learned_device_that_loses_support_fails_the_run(staged: Path) -> None:
     result = _run(staged, "testing", ["leaf-02"])
 
     assert result.exit_code == 1
-    assert "Run status: lost_applicability" in result.stdout
-    assert "not_applicable=0 lost_applicability=1 " in result.stdout
+    assert "LOST APP." in result.stdout
+    assert "Lost" in result.stdout
     run_json = _latest_run_json(staged)
     assert run_json["summary"]["status"] == "lost_applicability"
     assert run_json["summary"]["lost_applicability"] == 1

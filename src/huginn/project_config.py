@@ -25,7 +25,7 @@ _PATH_KEYS = (
     "log_file",
 )
 _STRING_KEYS = ("inventory_plugin", "log_level")
-_BOOL_KEYS = ("unknown_key_warnings",)
+_BOOL_KEYS = ("unknown_key_warnings", "no_color", "legacy_output")
 _RESERVED_TABLES = ("plugins",)
 _ALLOWED_KEYS = frozenset(_PATH_KEYS + _STRING_KEYS + _BOOL_KEYS + _RESERVED_TABLES)
 _PLUGIN_KEYS = frozenset(("brokers", "reporters", "hooks", "config"))
@@ -49,6 +49,8 @@ class ProjectConfig:
         log_level: Default for ``--log-level``.
         unknown_key_warnings: ``False`` makes ``--no-unknown-key-warnings``
             the default.
+        no_color: ``True`` makes ``--no-color`` the default.
+        legacy_output: ``True`` makes ``--legacy-output`` the default.
         plugins: Plugin configuration from ``[tool.huginn.plugins]``.
     """
 
@@ -61,6 +63,8 @@ class ProjectConfig:
     log_file: Path | None = None
     log_level: str | None = None
     unknown_key_warnings: bool | None = None
+    no_color: bool | None = None
+    legacy_output: bool | None = None
     plugins: PluginConfig = field(default_factory=PluginConfig)
 
     def cli_defaults(self) -> dict[str, Path | str | bool]:
@@ -72,6 +76,10 @@ class ProjectConfig:
                 defaults[_CLI_PARAMETER_NAMES.get(key, key)] = value
         if self.unknown_key_warnings is not None:
             defaults["no_unknown_key_warnings"] = not self.unknown_key_warnings
+        if self.no_color is not None:
+            defaults["no_color"] = self.no_color
+        if self.legacy_output is not None:
+            defaults["legacy_output"] = self.legacy_output
         return defaults
 
 

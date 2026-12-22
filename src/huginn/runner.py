@@ -46,7 +46,13 @@ from huginn.models import (
     TestCaseGroup,
     TestPlan,
 )
-from huginn.output import Output
+from huginn.output import Output, ProgressContext
+from huginn.output_renderers import (
+    format_duration,
+    format_phase_tally_line,
+    format_run_header,
+    format_test_result_line,
+)
 from huginn.parameters import ParameterManager
 from huginn.plan_filtering import PlanFilterOptions, filter_test_plan
 from huginn.plugin_registry import PluginRegistry
@@ -158,7 +164,7 @@ async def run_test_plan(
         testbed=testbed_path,
         inventory_plugin=inventory_plugin,
     )
-    _emit_status(output, "Loading inventory and test plan")
+    _emit_legacy_status(output, "Loading inventory and test plan")
     load_started = perf_counter()
     unknown_keys: list[UnknownKeyWarning] | None = [] if unknown_key_warnings else None
     try:
@@ -197,12 +203,12 @@ async def run_test_plan(
         ) from error
     finally:
         emit_unknown_key_warnings(output, unknown_keys)
-    _emit_status(
+    _emit_legacy_status(
         output,
         f"Loaded inventory and test plan in {_format_elapsed(load_started)}",
     )
 
-    _emit_status(output, "Planning test execution")
+    _emit_legacy_status(output, "Planning test execution")
     planning_started = perf_counter()
     planned_executions = _plan_executions(
         mode=mode,
@@ -221,7 +227,7 @@ async def run_test_plan(
         planning_errors=planning_errors,
         required_brokers=sorted(planned_brokers),
     )
-    _emit_status(
+    _emit_legacy_status(
         output,
         (
             "Planned test execution in "
@@ -230,6 +236,13 @@ async def run_test_plan(
         ),
     )
     _emit_execution_order(output, test_plan)
+    _emit_run_header(
+        output=output,
+        mode=mode,
+        test_plan=test_plan,
+        plan_path=plan_path,
+        testbed=testbed,
+    )
     hooks = _build_run_hooks(registry=registry, mode=mode, output=output)
     await hooks.run_start(plan_path=plan_path, test_plan=test_plan)
     try:
@@ -254,7 +267,7 @@ async def run_test_plan(
         await hooks.run_end(run_dir=run_dir, error=str(error))
         raise
     await hooks.run_end(run_dir=run_dir, result=result)
-    _emit_status(output, f"Run completed in {_format_elapsed(run_started)}")
+    _emit_legacy_status(output, f"Run completed in {_format_elapsed(run_started)}")
     return result
 
 
@@ -364,7 +377,7 @@ async def _execute_with_broker(
     )
 
     try:
-        _emit_status(output, "Priming runtime connections")
+        _emit_legacy_status(output, "Priming runtime connections")
         priming_started = perf_counter()
         await _prime_runtime_connections(
             testbed=testbed,
@@ -373,14 +386,14 @@ async def _execute_with_broker(
             broker=runtime_broker,
             output=output,
         )
-        _emit_status(
+        _emit_legacy_status(
             output,
             f"Primed runtime connections in {_format_elapsed(priming_started)}",
         )
 
-        _emit_status(output, "Executing scenarios and phases")
+        _emit_legacy_status(output, "Executing scenarios and phases")
         execution_started = perf_counter()
-        executed_scenarios = await _execute_scenarios(
+        executed_scenarios = await _execute_scenarios_with_progress(
             mode=mode,
             testbed=testbed,
             test_plan=test_plan,
@@ -392,7 +405,7 @@ async def _execute_with_broker(
             output=output,
             hooks=hooks,
         )
-        _emit_status(
+        _emit_legacy_status(
             output,
             f"Finished all scenario execution in {_format_elapsed(execution_started)}",
         )
@@ -440,9 +453,11 @@ async def _persist_and_report(
         skipped=result.summary.skipped,
         blocked=result.summary.blocked,
     )
+    result.run_dir = run_files.run_dir
+    result.report_path = dashboard_path
     if dashboard_path is not None:
         log_info(output, "Report written", path=str(dashboard_path))
-        _emit_status(output, f"Report written to {dashboard_path}")
+        _emit_legacy_status(output, f"Report written to {dashboard_path}")
 
 
 async def _run_reporters(
@@ -485,6 +500,53 @@ async def _run_reporters(
     )
 
 
+async def _execute_scenarios_with_progress(
+    *,
+    mode: ExecutionMode,
+    testbed: Testbed,
+    test_plan: TestPlan,
+    planned_executions: dict[str, PlannedExecution],
+    broker: RuntimeBroker,
+    parameters_dir: Path,
+    output_dir: Path,
+    data_model: Mapping[str, object] | None,
+    output: Output | None,
+    hooks: RunHooks,
+) -> list[ExecutedScenario]:
+    """Run scenarios inside a progress context when modern output is active."""
+    total_tests = _count_plan_tests(test_plan)
+    if output is None or output.legacy_output or total_tests == 0:
+        return await _execute_scenarios(
+            mode=mode,
+            testbed=testbed,
+            test_plan=test_plan,
+            planned_executions=planned_executions,
+            broker=broker,
+            parameters_dir=parameters_dir,
+            output_dir=output_dir,
+            data_model=data_model,
+            output=output,
+            hooks=hooks,
+        )
+    with output.progress(
+        "Running tests",
+        total=total_tests,
+        emit_plain_milestones=False,
+    ):
+        return await _execute_scenarios(
+            mode=mode,
+            testbed=testbed,
+            test_plan=test_plan,
+            planned_executions=planned_executions,
+            broker=broker,
+            parameters_dir=parameters_dir,
+            output_dir=output_dir,
+            data_model=data_model,
+            output=output,
+            hooks=hooks,
+        )
+
+
 async def _execute_scenarios(
     *,
     mode: ExecutionMode,
@@ -514,7 +576,7 @@ async def _execute_scenarios(
                 _build_aborted_scenario(scenario, test_plan, hooks.aborted, output)
             )
             continue
-        _emit_status(output, f"Starting scenario: {scenario.identifier}")
+        _emit_legacy_status(output, f"Starting scenario: {scenario.identifier}")
         await hooks.scenario_start(scenario)
         executed_scenario = await _execute_scenario(
             scenario=scenario,
@@ -726,7 +788,12 @@ async def _run_phase(
     hooks: RunHooks,
 ) -> ExecutedPhase:
     """Execute one phase that is neither blocked nor skipped by a hook."""
-    _emit_status(output, f"  Starting phase: {phase.identifier}")
+    _emit_legacy_status(output, f"  Starting phase: {phase.identifier}")
+    if output is not None and output.active_progress is not None:
+        output.active_progress.start_phase(
+            f"{scenario_name} / {phase.identifier}",
+            total=_count_phase_tests(phase, test_plan),
+        )
     executed_phase = await _execute_phase(
         scenario_name=scenario_name,
         phase=phase,
@@ -766,7 +833,7 @@ def _build_dependency_blocked_phase(
         if block.kind == BlockKind.HOOK_ABORT
         else "blocked by dependencies"
     )
-    _emit_status(output, f"Skipping phase: {phase.identifier} ({cause})")
+    _emit_legacy_status(output, f"Skipping phase: {phase.identifier} ({cause})")
     log_info(
         output,
         "Phase blocked",
@@ -775,12 +842,18 @@ def _build_dependency_blocked_phase(
         depends_on=phase.depends_on,
         reason=block.reason,
     )
-    return _build_blocked_phase(
+    executed = _build_blocked_phase(
         scenario_name=scenario_name,
         phase=phase,
         test_plan=test_plan,
         block=block,
     )
+    if output is not None and output.active_progress is not None:
+        output.active_progress.advance(
+            _count_phase_tests(phase, test_plan),
+            outcome=ResultStatus.BLOCKED.value,
+        )
+    return executed
 
 
 def _record_phase_result(
@@ -794,6 +867,9 @@ def _record_phase_result(
     elapsed: float,
 ) -> None:
     """Store a phase result and emit its rollup."""
+    executed_phase.elapsed_seconds = elapsed
+    if output is not None and output.active_progress is not None:
+        output.active_progress.finish_phase()
     _emit_phase_rollup(output, scenario_name, executed_phase, elapsed)
     phase_results[phase_name] = executed_phase
     pending.remove(phase_name)
@@ -1139,7 +1215,7 @@ async def _execute_group(
         )
     elif skip_reasons:
         reason = _hook_skip_reason(skip_reasons)
-        _emit_status(output, f"Skipping group: {group.identifier} ({reason})")
+        _emit_legacy_status(output, f"Skipping group: {group.identifier} ({reason})")
         log_info(
             output,
             "Group skipped by hook",
@@ -1155,6 +1231,11 @@ async def _execute_group(
             test_plan=test_plan,
             reason=reason,
         )
+        if output is not None and output.active_progress is not None:
+            output.active_progress.advance_phase(
+                len(group.tests),
+                outcome=ResultStatus.SKIPPED.value,
+            )
     else:
         executed_group = await _run_group(
             scenario_name=scenario_name,
@@ -1511,7 +1592,7 @@ def _build_aborted_scenario(
     output: Output | None,
 ) -> ExecutedScenario:
     """Record every test case of a scenario that never started as BLOCKED."""
-    _emit_status(
+    _emit_legacy_status(
         output, f"Skipping scenario: {scenario.identifier} (run aborted by hook)"
     )
     block = _PhaseBlock(reason=abort.message, kind=BlockKind.HOOK_ABORT)
@@ -1572,7 +1653,7 @@ def _build_hook_skipped_phase(
 ) -> ExecutedPhase:
     """Record every test case of a phase a hook skipped as SKIPPED."""
     reason = _hook_skip_reason(reasons)
-    _emit_status(output, f"Skipping phase: {phase.identifier} ({reason})")
+    _emit_legacy_status(output, f"Skipping phase: {phase.identifier} ({reason})")
     log_info(
         output,
         "Phase skipped by hook",
@@ -1580,7 +1661,7 @@ def _build_hook_skipped_phase(
         phase=phase.identifier,
         reason=reason,
     )
-    return ExecutedPhase(
+    executed = ExecutedPhase(
         identifier=phase.identifier,
         status=ResultStatus.SKIPPED.value,
         name=phase.name,
@@ -1596,6 +1677,12 @@ def _build_hook_skipped_phase(
             for group_name in phase.test_case_groups
         ],
     )
+    if output is not None and output.active_progress is not None:
+        output.active_progress.advance(
+            _count_phase_tests(phase, test_plan),
+            outcome=ResultStatus.SKIPPED.value,
+        )
+    return executed
 
 
 def _hook_skipped_group(
@@ -1867,6 +1954,7 @@ async def _run_test_case(
         )
 
     cached_execution = learning_execution_cache.get(definition.test_id)
+    reused = False
     if cached_execution is None:
         cached_execution = asyncio.create_task(
             _execute_test_case_once(
@@ -1886,7 +1974,7 @@ async def _run_test_case(
         )
         learning_execution_cache[definition.test_id] = cached_execution
     else:
-        _emit_status(
+        _emit_legacy_status(
             output,
             (
                 "Skipping test: "
@@ -1902,8 +1990,11 @@ async def _run_test_case(
             phase=phase.identifier,
             group=group.identifier,
         )
+        reused = True
 
     executed_test_case = await cached_execution
+    if reused and output is not None and output.active_progress is not None:
+        output.active_progress.advance_phase(1, outcome=executed_test_case.status)
     return _clone_executed_test_case_for_location(
         executed_test_case,
         scenario_name=scenario_name,
@@ -1927,7 +2018,12 @@ async def _execute_test_case_once(
     data_model: Mapping[str, object] | None,
     output: Output | None,
 ) -> ExecutedTestCase:
-    _emit_status(output, f"Starting test: {definition.test_id} ({definition.title})")
+    _emit_legacy_status(
+        output, f"Starting test: {definition.test_id} ({definition.title})"
+    )
+    if output is not None and output.active_progress is not None:
+        output.active_progress.mark_running(definition.test_id)
+    test_started = perf_counter()
     log_debug(
         output,
         "Test execution starting",
@@ -2130,7 +2226,12 @@ async def _execute_test_case_once(
         checks=len(result_collector.checks),
         command_executions=len(result_collector.command_executions),
     )
-    _emit_test_result(output, definition, status=status)
+    _emit_test_result(
+        output,
+        definition,
+        status=status,
+        elapsed_seconds=perf_counter() - test_started,
+    )
     return ExecutedTestCase(
         scenario=scenario_name,
         phase=phase.identifier,
@@ -2250,6 +2351,48 @@ async def _prime_runtime_connections(
     failures: dict[tuple[str, str], ConnectFailure] = {}
     first_error: ConnectTargetsError | None = None
     first_traceback: str | None = None
+    total_targets = sum(len(targets) for targets in targets_by_brokers.values())
+    priming_started = perf_counter()
+    if output is not None and not output.legacy_output and total_targets > 0:
+        with output.progress("Connecting to devices", total=total_targets) as progress:
+            first_error, first_traceback = await _prime_all_connection_sets(
+                broker=broker,
+                targets_by_brokers=targets_by_brokers,
+                output=output,
+                failures=failures,
+                progress=progress,
+            )
+        if first_error is None and output.console.is_terminal:
+            elapsed = format_duration(perf_counter() - priming_started)
+            output.success(f"Connected to {total_targets} device(s) ({elapsed})")
+    else:
+        first_error, first_traceback = await _prime_all_connection_sets(
+            broker=broker,
+            targets_by_brokers=targets_by_brokers,
+            output=output,
+            failures=failures,
+            progress=None,
+        )
+    if first_error is not None:
+        raise RunExecutionError(
+            format_connect_failures(tuple(failures.values())),
+            code=ErrorCode.BROKER_ERROR,
+            traceback_text=first_traceback,
+        ) from first_error
+    log_debug(output, "Runtime connection priming completed")
+
+
+async def _prime_all_connection_sets(
+    *,
+    broker: RuntimeBroker,
+    targets_by_brokers: dict[frozenset[str], dict[str, Device]],
+    output: Output | None,
+    failures: dict[tuple[str, str], ConnectFailure],
+    progress: ProgressContext | None,
+) -> tuple[ConnectTargetsError | None, str | None]:
+    """Attempt every planned connection set, collecting connection failures."""
+    first_error: ConnectTargetsError | None = None
+    first_traceback: str | None = None
     for required_brokers, target_lookup in targets_by_brokers.items():
         try:
             await _prime_connection_set(
@@ -2258,6 +2401,8 @@ async def _prime_runtime_connections(
                 target_lookup=target_lookup,
                 output=output,
             )
+            if progress is not None:
+                progress.advance(len(target_lookup))
         except ConnectTargetsError as error:
             if first_error is None:
                 first_error = error
@@ -2270,13 +2415,7 @@ async def _prime_runtime_connections(
                 code=ErrorCode.BROKER_ERROR,
                 traceback_text=traceback.format_exc(),
             ) from error
-    if first_error is not None:
-        raise RunExecutionError(
-            format_connect_failures(tuple(failures.values())),
-            code=ErrorCode.BROKER_ERROR,
-            traceback_text=first_traceback,
-        ) from first_error
-    log_debug(output, "Runtime connection priming completed")
+    return first_error, first_traceback
 
 
 async def _prime_connection_set(
@@ -2291,7 +2430,7 @@ async def _prime_connection_set(
     target_names = sorted(target_lookup)
     broker_name = broker.__class__.__name__
     set_started = perf_counter()
-    _emit_status(
+    _emit_legacy_status(
         output,
         (
             "Priming connection set: "
@@ -2320,7 +2459,7 @@ async def _prime_connection_set(
         set(required_brokers),
     )
     elapsed = _format_elapsed(set_started)
-    _emit_status(
+    _emit_legacy_status(
         output,
         (
             "Primed connection set: "
@@ -2452,6 +2591,11 @@ def _create_broker(
     return broker_factory()
 
 
+def _is_legacy(output: Output | None) -> bool:
+    """Return True when ``output`` is configured for legacy flat status lines."""
+    return output is not None and output.legacy_output
+
+
 def _emit_status(output: Output | None, message: str) -> None:
     """Print user-facing run status messages when output is available."""
     if output is None:
@@ -2459,8 +2603,55 @@ def _emit_status(output: Output | None, message: str) -> None:
     output.status(message)
 
 
+def _emit_legacy_status(output: Output | None, message: str) -> None:
+    """Emit a flat status line only when ``--legacy-output`` is active."""
+    if not _is_legacy(output):
+        return
+    _emit_status(output, message)
+
+
+def _emit_run_header(
+    *,
+    output: Output | None,
+    mode: ExecutionMode,
+    test_plan: TestPlan,
+    plan_path: Path,
+    testbed: Testbed,
+) -> None:
+    """Emit the concise opening banner for modern ``huginn run`` output."""
+    if output is None or output.legacy_output:
+        return
+    header = format_run_header(
+        mode=mode.value,
+        plan_name=test_plan.name or plan_path.name,
+        device_count=len(testbed.devices),
+        test_count=_count_plan_tests(test_plan),
+        is_terminal=output.console.is_terminal,
+    )
+    output.print_renderable(header)
+
+
+def _count_plan_tests(test_plan: TestPlan) -> int:
+    """Count total scheduled test case executions across all scenarios/phases."""
+    return sum(
+        _count_phase_tests(phase, test_plan)
+        for scenario in test_plan.scenarios.values()
+        for phase in scenario.phases.values()
+    )
+
+
+def _count_phase_tests(phase: Phase, test_plan: TestPlan) -> int:
+    """Count total scheduled test case executions inside one phase."""
+    return sum(
+        len(test_plan.test_case_groups[group_name].tests)
+        for group_name in phase.test_case_groups
+    )
+
+
 def _emit_execution_order(output: Output | None, test_plan: TestPlan) -> None:
-    """Emit scenario/phase execution order to stdout."""
+    """Emit scenario/phase execution order to stdout in legacy mode."""
+    if not _is_legacy(output):
+        return
     if not test_plan.scenarios:
         _emit_status(output, "Execution order: (none)")
         return
@@ -2482,6 +2673,18 @@ def _emit_phase_rollup(
     elapsed: float,
 ) -> None:
     """Emit per-phase status counts after completion."""
+    if output is None:
+        return
+    if not output.legacy_output:
+        output.print_renderable(
+            format_phase_tally_line(
+                scenario_name=scenario_name,
+                phase=phase,
+                elapsed=elapsed,
+                is_terminal=output.console.is_terminal,
+            )
+        )
+        return
     statuses = _collect_phase_statuses(phase)
     counts = Counter(statuses)
     _emit_status(
@@ -2520,13 +2723,32 @@ def _emit_test_result(
     *,
     status: str,
     detail: str | None = None,
+    elapsed_seconds: float | None = None,
 ) -> None:
-    """Emit one-line test completion status to stdout."""
-    suffix = f" ({detail})" if detail else ""
-    _emit_status(
-        output,
-        f"Finished test: {definition.test_id} status={status}{suffix}",
-    )
+    """Emit one-line test completion status and update active progress."""
+    if output is None:
+        return
+    if output.legacy_output:
+        suffix = f" ({detail})" if detail else ""
+        _emit_status(
+            output,
+            f"Finished test: {definition.test_id} status={status}{suffix}",
+        )
+        return
+    if output.active_progress is not None:
+        output.active_progress.mark_finished(definition.test_id)
+        output.active_progress.advance_phase(1, outcome=status)
+    if output.verbose or status != ResultStatus.PASSED.value:
+        output.print_renderable(
+            format_test_result_line(
+                test_id=definition.test_id,
+                title=definition.title,
+                status=status,
+                elapsed_seconds=elapsed_seconds,
+                detail=detail,
+                is_terminal=output.console.is_terminal,
+            )
+        )
 
 
 def _format_elapsed(started_at: float) -> str:

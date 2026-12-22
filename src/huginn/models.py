@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal, TypeAlias, cast
 
 from huginn.enums import ConnectionProtocol
@@ -324,6 +325,7 @@ class ExecutedPhase:
     name: str | None = None
     description: str | None = None
     test_case_groups: list[ExecutedTestCaseGroup] = field(default_factory=list)
+    elapsed_seconds: float | None = None
 
     def __post_init__(self) -> None:
         """Normalize identifier/name fallbacks for execution output."""
@@ -406,3 +408,5 @@ class RunResult:
     elapsed_seconds: float | None = None
     # The hook abort that stopped the run early, or None.
     aborted: RunAbort | None = None
+    run_dir: Path | None = None
+    report_path: Path | None = None
