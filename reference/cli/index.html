@@ -2467,7 +2467,7 @@
 <h3 id="default-paths">Default paths<a class="headerlink" href="#default-paths" title="Permanent link">&para;</a></h3>
 <p>Paths default to locations relative to the current working directory, such as <code>./test_plan</code> and <code>./testbed.yaml</code>. The Default column in the tables below shows these built-in defaults. A <code>[tool.huginn]</code> table in <code>./pyproject.toml</code> can replace them for the plan, testbed, parameters, results, output and log file paths, and can set a default inventory plugin; see <a href="../configuration/#supported-keys">Configuration - Supported keys</a>. <code>huginn &lt;command&gt; --help</code> marks a default that comes from <code>pyproject.toml</code>. When a default path is required and does not exist, the command stops with a usage error.</p>
 <h3 id="logging-options">Logging options<a class="headerlink" href="#logging-options" title="Permanent link">&para;</a></h3>
-<p>Every command except <code>inject</code>, <code>version</code> and shell completion accepts the same logging options. They are listed here once and referred to as the logging options in the tables below.</p>
+<p>Every command except <code>inject</code>, <code>version</code> and shell completion accepts the logging options below, and every command that prints output (including <code>inject new</code> and <code>inject into</code>) accepts <code>--no-color</code> and <code>--legacy-output</code>. They are listed here once and referred to as the logging options in the tables below.</p>
 <table>
 <thead>
 <tr>
@@ -2498,7 +2498,7 @@
 <td></td>
 <td><code>HUGINN_SHOW_LOGS</code></td>
 <td>off</td>
-<td>Stream logs to the console in addition to the log file.</td>
+<td>Stream logs to the console in addition to the log file (split panel in a TTY).</td>
 </tr>
 <tr>
 <td><code>--log-file</code></td>
@@ -2506,6 +2506,20 @@
 <td><code>HUGINN_LOG_FILE</code></td>
 <td><code>./huginn.log</code></td>
 <td>Path to the log file. Created on the first log record.</td>
+</tr>
+<tr>
+<td><code>--no-color</code></td>
+<td></td>
+<td><code>HUGINN_NO_COLOR</code></td>
+<td>off</td>
+<td>Disable colored console output even in a TTY. Also respects the <code>NO_COLOR</code> env var.</td>
+</tr>
+<tr>
+<td><code>--legacy-output</code></td>
+<td></td>
+<td><code>HUGINN_LEGACY_OUTPUT</code></td>
+<td>off</td>
+<td>Use the legacy flat timestamped console output style instead of progress bars/tables.</td>
 </tr>
 </tbody>
 </table>
@@ -2520,7 +2534,7 @@
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>           [--tags &lt;tags&gt;] [--exclude-tags &lt;tags&gt;] [--scenario &lt;ids&gt;] [--phase &lt;ids&gt;]
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>           [--test-case-group &lt;ids&gt;] [--test-id &lt;ids&gt;] [--test-id-pattern &lt;regex&gt;]
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>           [--results-dir &lt;path&gt;] [--parameters-dir &lt;path&gt;] [--output-dir &lt;path&gt;]
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>           [--no-unknown-key-warnings] [logging options]
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>           [--verbose] [--no-unknown-key-warnings] [logging options]
 </code></pre></div>
 <table>
 <thead>
@@ -2639,6 +2653,13 @@
 <td>Directory for run artifacts.</td>
 </tr>
 <tr>
+<td><code>--verbose</code></td>
+<td></td>
+<td><code>HUGINN_VERBOSE</code></td>
+<td>off</td>
+<td>Print a status line for every test case, including passing tests.</td>
+</tr>
+<tr>
 <td><code>--no-unknown-key-warnings</code></td>
 <td></td>
 <td><code>HUGINN_NO_UNKNOWN_KEY_WARNINGS</code></td>
@@ -2686,7 +2707,7 @@
 </tbody>
 </table>
 <p>A test case that is <code>blocked</code> only because a phase it depends on was not run in learning mode does not count toward exit code 1. In learning mode, change and action jobs are skipped, and the phases after them are blocked (see <a href="../test-plan/#blocking-in-learning-mode">Blocking in learning mode</a>). That is the expected outcome of learning a change-validation plan, so a learning run where only this happens exits 0. The run summary still counts these test cases as <code>blocked</code>, and the command prints how many of them were blocked this way. A test case blocked by a failed, errored or lost-applicability phase still makes the run exit 1.</p>
-<p>After the run, the command prints the run status and a summary line with one count per status, for example <code>Summary: total=12 passed=10 failed=0 errored=0 not_applicable=1 lost_applicability=1 skipped=0 blocked=0</code>. <code>lost_applicability</code> counts test cases in which a device stopped supporting the job's command after its parameters were learned; see <a href="../../concepts/glossary/#lost-applicability">Lost Applicability</a>.</p>
+<p>After the run, the command renders a phase summary table (always showing <code>Pass</code> and <code>Fail</code>, and adding <code>Err</code>, <code>Lost</code>, <code>Block</code>, <code>Skip</code> and <code>N/A</code> when non-zero), a callout for failures and collapsed blocked phases, and a final status banner with result and report paths. Pass <code>--legacy-output</code> to print the prior flat <code>Run status:</code> and <code>Summary: total=...</code> lines instead. <code>lost_applicability</code> (<code>Lost</code>) counts test cases in which a device stopped supporting the job's command after its parameters were learned; see <a href="../../concepts/glossary/#lost-applicability">Lost Applicability</a>.</p>
 <p>An invalid <code>--test-id-pattern</code> regular expression is a <a href="#usage-errors">usage error</a>: the run does not start and the command exits 2.</p>
 <h2 id="validate">validate<a class="headerlink" href="#validate" title="Permanent link">&para;</a></h2>
 <p>Validate the testbed and test plan without executing tests. Validation loads both inputs, applies the filters, resolves phase order, and checks that every test case can be loaded and targeted. No devices are contacted.</p>
@@ -3030,6 +3051,20 @@
 <td></td>
 <td>off</td>
 <td>Print the planned changes without writing any files.</td>
+</tr>
+<tr>
+<td><code>--no-color</code></td>
+<td></td>
+<td><code>HUGINN_NO_COLOR</code></td>
+<td>off</td>
+<td>Disable colored console output. See <a href="#logging-options">Logging options</a>.</td>
+</tr>
+<tr>
+<td><code>--legacy-output</code></td>
+<td></td>
+<td><code>HUGINN_LEGACY_OUTPUT</code></td>
+<td>off</td>
+<td>Use legacy flat timestamped console output. See <a href="#logging-options">Logging options</a>.</td>
 </tr>
 <tr>
 <td><code>--no-unknown-key-warnings</code></td>

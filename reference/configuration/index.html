@@ -2123,11 +2123,21 @@
 <tr>
 <td><code>unknown_key_warnings</code></td>
 <td><code>--no-unknown-key-warnings</code></td>
-<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new/into</code></td>
+<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new/into</code>, <code>import</code></td>
+</tr>
+<tr>
+<td><code>no_color</code></td>
+<td><code>--no-color</code></td>
+<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new/into</code>, <code>import</code></td>
+</tr>
+<tr>
+<td><code>legacy_output</code></td>
+<td><code>--legacy-output</code></td>
+<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new/into</code>, <code>import</code></td>
 </tr>
 </tbody>
 </table>
-<p>Every value is a string, except <code>unknown_key_warnings</code>, which is a TOML boolean (<code>true</code> or <code>false</code>, not quoted). <code>log_level</code> must be one of <code>DEBUG</code>, <code>INFO</code>, <code>WARNING</code> or <code>ERROR</code>, in any case. <code>mode</code> is not supported, because a <code>learning</code> default would silently overwrite baselines.</p>
+<p>Every value is a string, except <code>unknown_key_warnings</code>, <code>no_color</code> and <code>legacy_output</code>, which are TOML booleans (<code>true</code> or <code>false</code>, not quoted). <code>log_level</code> must be one of <code>DEBUG</code>, <code>INFO</code>, <code>WARNING</code> or <code>ERROR</code>, in any case. <code>mode</code> is not supported, because a <code>learning</code> default would silently overwrite baselines.</p>
 <p><code>unknown_key_warnings = false</code> turns off the warnings for keys that Huginn does not read in the test plan and testbed (see <a href="../test-plan/#unknown-keys">Test Plan Specification - Unknown keys</a>). It is the default for <code>--no-unknown-key-warnings</code>, so <code>HUGINN_NO_UNKNOWN_KEY_WARNINGS=false</code> turns the warnings back on for one shell or CI job. <code>true</code>, or leaving the key out, keeps them on.</p>
 <p>There is no key for the data model. Set <code>data_model.path</code> in the <a href="../test-plan/#data-model">test plan</a>, or pass <code>--data-model</code> on the command line.</p>
 <h3 id="precedence">Precedence<a class="headerlink" href="#precedence" title="Permanent link">&para;</a></h3>
@@ -2391,12 +2401,27 @@
 <tr>
 <td><code>HUGINN_LOG_FILE</code></td>
 <td><code>--log-file</code></td>
-<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code></td>
+<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>import</code></td>
+</tr>
+<tr>
+<td><code>HUGINN_NO_COLOR</code></td>
+<td><code>--no-color</code></td>
+<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new</code>, <code>inject into</code>, <code>import</code></td>
+</tr>
+<tr>
+<td><code>HUGINN_LEGACY_OUTPUT</code></td>
+<td><code>--legacy-output</code></td>
+<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new</code>, <code>inject into</code>, <code>import</code></td>
+</tr>
+<tr>
+<td><code>HUGINN_VERBOSE</code></td>
+<td><code>--verbose</code></td>
+<td><code>run</code></td>
 </tr>
 <tr>
 <td><code>HUGINN_NO_UNKNOWN_KEY_WARNINGS</code></td>
 <td><code>--no-unknown-key-warnings</code></td>
-<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new</code>, <code>inject into</code></td>
+<td><code>run</code>, <code>validate</code>, <code>relearn</code>, <code>reconcile</code>, <code>prune</code>, <code>execute</code>, <code>inject new</code>, <code>inject into</code>, <code>import</code></td>
 </tr>
 </tbody>
 </table>
