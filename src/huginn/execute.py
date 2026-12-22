@@ -17,9 +17,10 @@ Typical SDK usage::
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import yaml
 
@@ -197,33 +198,27 @@ async def execute_commands(
             an unsupported broker type.
     """
     _validate_specs(testbed, specs)
+    if not specs:
+        return []
     required_brokers = _compute_required_brokers(specs)
-    unique_devices = _compute_unique_devices(testbed, specs)
+    connection_pairs = _compute_connection_pairs(specs)
 
     runtime_broker = RuntimeBroker(required_brokers=required_brokers)
-    connected_devices: set[str] = set()
 
     try:
-        connected_devices = await _connect_devices(
+        connected_pairs = await _connect_pairs(
             runtime_broker=runtime_broker,
             testbed=testbed,
-            device_names=[d.name for d in unique_devices],
-            required_brokers=required_brokers,
+            connection_pairs=connection_pairs,
             output=output,
         )
-
-        results: list[ExecuteCommandResult] = []
-        for spec in specs:
-            result = await _execute_one(
-                runtime_broker=runtime_broker,
-                testbed=testbed,
-                spec=spec,
-                connected_devices=connected_devices,
-                output=output,
-            )
-            results.append(result)
-
-        return results
+        return await _execute_all(
+            runtime_broker=runtime_broker,
+            testbed=testbed,
+            specs=specs,
+            connected_pairs=connected_pairs,
+            output=output,
+        )
     finally:
         await disconnect_runtime_broker(runtime_broker)
 
@@ -261,41 +256,99 @@ def _compute_required_brokers(
     return {BrokerType(normalize_broker_key(spec.broker)) for spec in specs}
 
 
-def _compute_unique_devices(
-    testbed: Testbed,
+def _compute_connection_pairs(
     specs: list[ExecuteCommandSpec],
-) -> list[Any]:
-    """Return the unique Device objects referenced by the specs."""
-    seen: set[str] = set()
-    devices = []
+) -> list[tuple[str, BrokerType]]:
+    """Return unique (device_name, broker_type) pairs in encounter order."""
+    seen: set[tuple[str, BrokerType]] = set()
+    pairs: list[tuple[str, BrokerType]] = []
     for spec in specs:
-        if spec.device not in seen:
-            seen.add(spec.device)
-            devices.append(testbed.devices[spec.device])
-    return devices
+        pair = (spec.device, BrokerType(normalize_broker_key(spec.broker)))
+        if pair not in seen:
+            seen.add(pair)
+            pairs.append(pair)
+    return pairs
 
 
-async def _connect_devices(
+async def _connect_pair(
     *,
     runtime_broker: RuntimeBroker,
     testbed: Testbed,
-    device_names: list[str],
-    required_brokers: set[BrokerType],
+    device_name: str,
+    broker_type: BrokerType,
     output: Output | None,
-) -> set[str]:
-    """Connect to devices individually, tolerating per-device failures."""
-    connected: set[str] = set()
-    for name in device_names:
-        device = testbed.devices[name]
-        try:
-            await runtime_broker.connect_targets([device], required_brokers)
-            connected.add(name)
-            if output:
-                output.status(f"Connected to {name}")
-        except RuntimeBrokerError as err:
-            if output:
-                output.warning(f"Failed to connect: {err}")
-    return connected
+) -> tuple[str, str] | None:
+    """Connect one (device, broker) pair, tolerating per-pair failures."""
+    device = testbed.devices[device_name]
+    try:
+        await runtime_broker.connect_targets([device], {broker_type})
+    except RuntimeBrokerError as err:
+        if output:
+            output.warning(f"Failed to connect: {err}")
+        return None
+    if output:
+        output.status(f"Connected to {device_name} via {broker_type.value}")
+    return (device_name, str(broker_type))
+
+
+async def _connect_pairs(
+    *,
+    runtime_broker: RuntimeBroker,
+    testbed: Testbed,
+    connection_pairs: list[tuple[str, BrokerType]],
+    output: Output | None,
+) -> set[tuple[str, str]]:
+    """Connect all unique (device, broker) pairs concurrently."""
+    outcomes = await asyncio.gather(
+        *(
+            _connect_pair(
+                runtime_broker=runtime_broker,
+                testbed=testbed,
+                device_name=device_name,
+                broker_type=broker_type,
+                output=output,
+            )
+            for device_name, broker_type in connection_pairs
+        )
+    )
+    return {pair for pair in outcomes if pair is not None}
+
+
+def _group_specs_by_channel(
+    specs: list[ExecuteCommandSpec],
+) -> list[list[tuple[int, ExecuteCommandSpec]]]:
+    """Group indexed specs by (device, normalized broker) in encounter order."""
+    grouped: dict[tuple[str, str], list[tuple[int, ExecuteCommandSpec]]] = {}
+    for index, spec in enumerate(specs):
+        channel = (spec.device, normalize_broker_key(spec.broker))
+        grouped.setdefault(channel, []).append((index, spec))
+    return list(grouped.values())
+
+
+async def _execute_all(
+    *,
+    runtime_broker: RuntimeBroker,
+    testbed: Testbed,
+    specs: list[ExecuteCommandSpec],
+    connected_pairs: set[tuple[str, str]],
+    output: Output | None,
+) -> list[ExecuteCommandResult]:
+    """Execute channels concurrently while preserving per-channel and output order."""
+    results: list[ExecuteCommandResult | None] = [None] * len(specs)
+    groups = _group_specs_by_channel(specs)
+
+    async def _run_group(group: list[tuple[int, ExecuteCommandSpec]]) -> None:
+        for index, spec in group:
+            results[index] = await _execute_one(
+                runtime_broker=runtime_broker,
+                testbed=testbed,
+                spec=spec,
+                connected_pairs=connected_pairs,
+                output=output,
+            )
+
+    await asyncio.gather(*(_run_group(group) for group in groups))
+    return [result for result in results if result is not None]
 
 
 async def _execute_one(
@@ -303,20 +356,20 @@ async def _execute_one(
     runtime_broker: RuntimeBroker,
     testbed: Testbed,
     spec: ExecuteCommandSpec,
-    connected_devices: set[str],
+    connected_pairs: set[tuple[str, str]],
     output: Output | None,
 ) -> ExecuteCommandResult:
     """Execute a single command spec and return the result."""
     device = testbed.devices[spec.device]
     broker_key = normalize_broker_key(spec.broker)
 
-    if spec.device not in connected_devices:
+    if (spec.device, broker_key) not in connected_pairs:
         return ExecuteCommandResult(
             device=spec.device,
             command=spec.command,
             broker=spec.broker,
             device_os=device.os,
-            error=f"Device '{spec.device}' is not connected",
+            error=f"Device '{spec.device}' is not connected via '{broker_key}'",
         )
 
     try:
@@ -360,7 +413,7 @@ async def _execute_one(
         )
     except RuntimeBrokerError as err:
         if output:
-            output.warning(f"Command failed on {spec.device}: {spec.command} — {err}")
+            output.warning(f"Command failed on {spec.device}: {spec.command} - {err}")
         return ExecuteCommandResult(
             device=spec.device,
             command=spec.command,

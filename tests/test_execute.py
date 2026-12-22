@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
@@ -111,22 +112,30 @@ def _make_device(
     name: str = "spine-01",
     os: str = "nxos",
     protocol: str = "ssh",
+    protocols: tuple[str, ...] | None = None,
 ) -> Device:
-    proto = ConnectionProtocol(protocol)
-    port = 443 if protocol in {"http", "https", "rest"} else 22
+    requested = protocols or (protocol,)
+    port_by_protocol = {
+        "ssh": 22,
+        "http": 80,
+        "https": 443,
+        "rest": 443,
+        "netconf": 830,
+    }
     return Device(
         name=name,
         os=os,
         credentials=_default_credentials(),
         connections={
-            protocol: ConnectionDefinition(
-                name=protocol,
-                protocol=proto,
+            proto_name: ConnectionDefinition(
+                name=proto_name,
+                protocol=ConnectionProtocol(proto_name),
                 host="10.0.0.1",
-                port=port,
+                port=port_by_protocol.get(proto_name, 22),
                 credential=None,
                 options={},
             )
+            for proto_name in requested
         },
     )
 
@@ -502,6 +511,252 @@ class TestExecuteCommands:
         assert results[1].raw_output == "output-of:show ip route"
         assert ssh.connect_calls == 1
         assert ssh.execute_calls == 2
+
+    @pytest.mark.asyncio
+    async def test_empty_specs_returns_empty_list(self) -> None:
+        """Empty specs list returns an empty result list without connecting."""
+        ssh = _FakeBroker("ssh")
+        testbed = _make_testbed(_make_device())
+
+        results = await _run_with_broker(testbed, [], ssh_broker=ssh)
+
+        assert results == []
+        assert ssh.connect_calls == 0
+
+    @pytest.mark.asyncio
+    async def test_mixed_broker_batch_with_single_protocol_devices(self) -> None:
+        """Mixed-broker batch connects each device only to its requested broker."""
+        ssh = _FakeBroker("ssh")
+        http = _FakeBroker("http")
+        netconf = _FakeBroker("netconf")
+        testbed = _make_testbed(
+            _make_device(name="spine-01", protocol="ssh"),
+            _make_device(name="ctrl-01", os="apic", protocol="https"),
+            _make_device(name="rtr-01", os="iosxr", protocol="netconf"),
+        )
+        specs = [
+            ExecuteCommandSpec(device="spine-01", command="show version", broker="ssh"),
+            ExecuteCommandSpec(
+                device="ctrl-01", command="/api/v1/status", broker="http"
+            ),
+            ExecuteCommandSpec(
+                device="rtr-01", command="<get><filter/></get>", broker="netconf"
+            ),
+        ]
+
+        results = await _run_with_broker(
+            testbed,
+            specs,
+            ssh_broker=ssh,
+            http_broker=http,
+            netconf_broker=netconf,
+        )
+
+        assert len(results) == 3
+        assert all(result.error is None for result in results)
+        assert results[0].raw_output == "output-of:show version"
+        assert results[1].raw_output == "get-output-of:/api/v1/status"
+        assert results[2].raw_output == "get-output-of:<get><filter/></get>"
+        assert ssh.connect_calls == 1
+        assert http.connect_calls == 1
+        assert netconf.connect_calls == 1
+
+    @pytest.mark.asyncio
+    async def test_dual_protocol_device_partial_connect_failure(self) -> None:
+        """When one broker fails on a dual-protocol device, the other still runs."""
+
+        @dataclass
+        class _ConnectFailingBroker(_FakeBroker):
+            async def connect(self, config: ConnectionConfig) -> ConnectionHandle:
+                self.connect_calls += 1
+                raise RuntimeError("HTTP connection refused")
+
+        ssh = _FakeBroker("ssh")
+        http = _ConnectFailingBroker("http")
+        testbed = _make_testbed(
+            _make_device(name="edge-01", protocols=("ssh", "https")),
+        )
+        specs = [
+            ExecuteCommandSpec(device="edge-01", command="show version", broker="ssh"),
+            ExecuteCommandSpec(
+                device="edge-01", command="/api/v1/health", broker="http"
+            ),
+        ]
+
+        results = await _run_with_broker(
+            testbed,
+            specs,
+            ssh_broker=ssh,
+            http_broker=http,
+        )
+
+        assert len(results) == 2
+        assert results[0].error is None
+        assert results[0].raw_output == "output-of:show version"
+        assert results[1].raw_output is None
+        assert results[1].error is not None
+        assert "not connected" in results[1].error
+        assert "http" in results[1].error
+        assert ssh.execute_calls == 1
+        assert http.get_calls == 0
+
+    @pytest.mark.asyncio
+    async def test_concurrent_connections_across_devices(self) -> None:
+        """Device connections run concurrently rather than strictly sequentially."""
+        both_connecting = asyncio.Event()
+
+        @dataclass
+        class _BarrierConnectBroker(_FakeBroker):
+            in_flight: int = 0
+            max_in_flight: int = 0
+            started: int = 0
+
+            async def connect(self, config: ConnectionConfig) -> ConnectionHandle:
+                self.started += 1
+                self.in_flight += 1
+                self.max_in_flight = max(self.max_in_flight, self.in_flight)
+                if self.started == 2:
+                    both_connecting.set()
+                try:
+                    await asyncio.wait_for(both_connecting.wait(), timeout=2.0)
+                finally:
+                    self.in_flight -= 1
+                return await super().connect(config)
+
+        ssh = _BarrierConnectBroker("ssh")
+        testbed = _make_testbed(
+            _make_device(name="spine-01"),
+            _make_device(name="spine-02"),
+        )
+        specs = [
+            ExecuteCommandSpec(device="spine-01", command="show version"),
+            ExecuteCommandSpec(device="spine-02", command="show version"),
+        ]
+
+        results = await _run_with_broker(testbed, specs, ssh_broker=ssh)
+
+        assert ssh.max_in_flight == 2
+        assert len(results) == 2
+        assert all(result.error is None for result in results)
+
+    @pytest.mark.asyncio
+    async def test_concurrent_execution_preserves_channel_and_output_order(
+        self,
+    ) -> None:
+        """Run commands concurrently across devices while preserving channel order."""
+        first_commands_overlapping = asyncio.Event()
+
+        @dataclass
+        class _CoordinatedExecuteBroker(_FakeBroker):
+            global_active: int = 0
+            max_global_active: int = 0
+            device_active: dict[str, int] = field(default_factory=dict)
+            max_device_active: int = 0
+            first_started: int = 0
+            executed_by_device: dict[str, list[str]] = field(default_factory=dict)
+
+            async def execute(
+                self, handle: ConnectionHandle, command: str, **kwargs: object
+            ) -> CommandResult:
+                device = handle.device_name
+                self.global_active += 1
+                self.max_global_active = max(self.max_global_active, self.global_active)
+                self.device_active[device] = self.device_active.get(device, 0) + 1
+                self.max_device_active = max(
+                    self.max_device_active, self.device_active[device]
+                )
+                try:
+                    if command in {"cmd-1", "cmd-a"}:
+                        self.first_started += 1
+                        if self.first_started == 2:
+                            first_commands_overlapping.set()
+                        await asyncio.wait_for(
+                            first_commands_overlapping.wait(), timeout=2.0
+                        )
+                    self.executed_by_device.setdefault(device, []).append(command)
+                    return await super().execute(handle, command, **kwargs)
+                finally:
+                    self.global_active -= 1
+                    self.device_active[device] -= 1
+
+        ssh = _CoordinatedExecuteBroker("ssh")
+        testbed = _make_testbed(
+            _make_device(name="spine-01"),
+            _make_device(name="spine-02"),
+        )
+        specs = [
+            ExecuteCommandSpec(device="spine-01", command="cmd-1"),
+            ExecuteCommandSpec(device="spine-02", command="cmd-a"),
+            ExecuteCommandSpec(device="spine-01", command="cmd-2"),
+            ExecuteCommandSpec(device="spine-02", command="cmd-b"),
+        ]
+
+        results = await _run_with_broker(testbed, specs, ssh_broker=ssh)
+
+        assert ssh.max_global_active == 2
+        assert ssh.max_device_active == 1
+        assert ssh.executed_by_device["spine-01"] == ["cmd-1", "cmd-2"]
+        assert ssh.executed_by_device["spine-02"] == ["cmd-a", "cmd-b"]
+        assert [(r.device, r.command, r.raw_output) for r in results] == [
+            ("spine-01", "cmd-1", "output-of:cmd-1"),
+            ("spine-02", "cmd-a", "output-of:cmd-a"),
+            ("spine-01", "cmd-2", "output-of:cmd-2"),
+            ("spine-02", "cmd-b", "output-of:cmd-b"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_execution_across_brokers_on_same_device(self) -> None:
+        """Different brokers on the same device execute concurrently."""
+        both_running = asyncio.Event()
+        started = 0
+
+        @dataclass
+        class _BarrierSSHBroker(_FakeBroker):
+            async def execute(
+                self, handle: ConnectionHandle, command: str, **kwargs: object
+            ) -> CommandResult:
+                nonlocal started
+                started += 1
+                if started == 2:
+                    both_running.set()
+                await asyncio.wait_for(both_running.wait(), timeout=2.0)
+                return await super().execute(handle, command, **kwargs)
+
+        @dataclass
+        class _BarrierHTTPBroker(_FakeBroker):
+            async def get(
+                self, handle: ConnectionHandle, path: str, **kwargs: object
+            ) -> CommandResult:
+                nonlocal started
+                started += 1
+                if started == 2:
+                    both_running.set()
+                await asyncio.wait_for(both_running.wait(), timeout=2.0)
+                return await super().get(handle, path, **kwargs)
+
+        ssh = _BarrierSSHBroker("ssh")
+        http = _BarrierHTTPBroker("http")
+        testbed = _make_testbed(
+            _make_device(name="edge-01", protocols=("ssh", "https")),
+        )
+        specs = [
+            ExecuteCommandSpec(device="edge-01", command="show version", broker="ssh"),
+            ExecuteCommandSpec(
+                device="edge-01", command="/api/v1/status", broker="http"
+            ),
+        ]
+
+        results = await _run_with_broker(
+            testbed,
+            specs,
+            ssh_broker=ssh,
+            http_broker=http,
+        )
+
+        assert len(results) == 2
+        assert results[0].raw_output == "output-of:show version"
+        assert results[1].raw_output == "get-output-of:/api/v1/status"
+        assert all(result.error is None for result in results)
 
 
 # ---------------------------------------------------------------------------
