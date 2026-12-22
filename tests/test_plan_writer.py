@@ -1,19 +1,25 @@
 """Unit tests for the shared test plan writer."""
 
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
+import huginn.plan_writer as plan_writer_module
 from huginn.plan_writer import (
+    GroupUpdate,
     PlanWriteError,
     add_group_to_phases,
+    apply_group_updates,
     cases_file_path,
     extend_group,
     extend_test_case_target,
+    extend_test_case_targets,
     find_group_file,
     find_scenarios_file,
+    find_scenarios_files,
     groups_file_path,
     load_raw_yaml,
     write_group,
@@ -134,3 +140,193 @@ def test_cases_and_groups_file_path_reject_unsafe_names(
         cases_file_path(tmp_path, bad_name)
     with pytest.raises(PlanWriteError, match="Invalid groups file name"):
         groups_file_path(tmp_path, bad_name)
+
+
+def test_find_and_extend_group_discovers_nested_and_root_files(tmp_path: Path) -> None:
+    """Nested group files and root ``groups.yaml`` are found and updated in place."""
+    nested = tmp_path / "groups" / "routing" / "bgp.yaml"
+    root_groups = tmp_path / "groups.yaml"
+    ignored = tmp_path / "groups" / "_draft.yaml"
+    _write(nested, {"test_case_groups": {"bgp": {"tests": ["BGP-1"]}}})
+    _write(root_groups, {"test_case_groups": {"baseline": {"groups": ["bgp"]}}})
+    _write(ignored, {"test_case_groups": {"draft": {"tests": ["D-1"]}}})
+
+    assert find_group_file(tmp_path, "bgp") == nested
+    assert find_group_file(tmp_path, "baseline") == root_groups
+    assert find_group_file(tmp_path, "draft") is None
+
+    assert extend_group(tmp_path, "bgp", tests=["BGP-1", "BGP-2"])
+    assert extend_group(tmp_path, "baseline", groups=["imported"])
+    assert _read(nested)["test_case_groups"]["bgp"]["tests"] == ["BGP-1", "BGP-2"]
+    assert _read(root_groups)["test_case_groups"]["baseline"]["groups"] == [
+        "bgp",
+        "imported",
+    ]
+
+
+def test_add_group_to_phases_updates_yml_and_multi_file_scenarios(
+    tmp_path: Path,
+) -> None:
+    """Phases are updated across ``.yml`` and ``scenarios/*.yaml`` files."""
+    core = tmp_path / "scenarios" / "core.yaml"
+    edge = tmp_path / "scenarios" / "edge.yml"
+    other = tmp_path / "scenarios" / "post_only.yaml"
+    ignored = tmp_path / "scenarios" / "_hidden.yaml"
+    _write(
+        core,
+        {"scenarios": {"core": {"phases": {"pre": {"test_case_groups": ["base"]}}}}},
+    )
+    _write(edge, {"scenarios": {"edge": {"phases": {"pre": {}}}}})
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text("scenarios:\n  p:\n    phases:\n      post: {}  # keep\n")
+    _write(ignored, {"scenarios": {"hidden": {"phases": {"pre": {}}}}})
+
+    found = find_scenarios_files(tmp_path)
+    assert found == sorted([core, edge, other])
+    assert find_scenarios_file(tmp_path) == found[0]
+
+    add_group_to_phases(tmp_path, "catalog-import", ["pre"])
+
+    assert _read(core)["scenarios"]["core"]["phases"]["pre"]["test_case_groups"] == [
+        "base",
+        "catalog-import",
+    ]
+    assert _read(edge)["scenarios"]["edge"]["phases"]["pre"]["test_case_groups"] == [
+        "catalog-import"
+    ]
+    assert "# keep" in other.read_text()
+    assert _read(ignored)["scenarios"]["hidden"]["phases"]["pre"] == {}
+
+
+def test_extend_test_case_targets_batches_reads_and_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multiple target updates parse each YAML file once and write once per file."""
+    file_a = tmp_path / "test_cases" / "a.yaml"
+    file_b = tmp_path / "test_cases" / "b.yaml"
+    unrelated = tmp_path / "groups" / "base.yaml"
+    _write(
+        file_a,
+        {
+            "test_cases": {
+                "TC-1": {"target": {"os": ["iosxe"]}},
+                "TC-2": {"target": {"os": ["iosxe"]}},
+                "TC-NO-TARGET": {},
+            }
+        },
+    )
+    _write(
+        file_b,
+        {
+            "test_cases": {
+                "TC-3": {"target": {"os": ["nxos"]}},
+                "TC-UNCHANGED": {"target": {"os": ["iosxe", "nxos"]}},
+            }
+        },
+    )
+    _write(unrelated, {"test_case_groups": {"base": {"tests": ["TC-1"]}}})
+
+    reads: Counter[Path] = Counter()
+    writes: Counter[Path] = Counter()
+    orig_load = plan_writer_module.load_raw_yaml
+    orig_write = plan_writer_module.write_yaml
+
+    def counting_load(path: Path) -> dict[str, object]:
+        reads[path] += 1
+        return orig_load(path)
+
+    def counting_write(path: Path, data: Any) -> None:  # noqa: ANN401
+        writes[path] += 1
+        orig_write(path, data)
+
+    monkeypatch.setattr(plan_writer_module, "load_raw_yaml", counting_load)
+    monkeypatch.setattr(plan_writer_module, "write_yaml", counting_write)
+
+    applied = extend_test_case_targets(
+        tmp_path,
+        [
+            ("TC-1", "os", ["nxos"]),
+            ("TC-2", "os", ["nxos", "eos"]),
+            ("TC-3", "os", ["eos"]),
+            ("TC-UNCHANGED", "os", ["iosxe"]),
+            ("TC-NO-TARGET", "os", ["nxos"]),
+            ("TC-MISSING", "os", ["nxos"]),
+        ],
+    )
+
+    assert applied == {"TC-1", "TC-2", "TC-3", "TC-UNCHANGED"}
+    assert all(count <= 1 for count in reads.values())
+    assert writes == {file_a: 1, file_b: 1}
+    assert _read(file_a)["test_cases"]["TC-1"]["target"] == {"os": ["iosxe", "nxos"]}
+    assert _read(file_a)["test_cases"]["TC-2"]["target"] == {
+        "os": ["iosxe", "nxos", "eos"]
+    }
+    assert _read(file_b)["test_cases"]["TC-3"]["target"] == {"os": ["nxos", "eos"]}
+
+
+def test_apply_group_updates_batches_reads_and_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Group extensions and creations parse each file once and write once per file."""
+    nested = tmp_path / "groups" / "routing" / "bgp.yaml"
+    default_path = groups_file_path(tmp_path, "imported")
+    _write(nested, {"test_case_groups": {"imported-bgp": {"tests": ["BGP-1"]}}})
+    _write(
+        default_path,
+        {"test_case_groups": {"imported": {"groups": ["imported-bgp"]}}},
+    )
+
+    reads: Counter[Path] = Counter()
+    writes: Counter[Path] = Counter()
+    orig_load = plan_writer_module.load_raw_yaml
+    orig_write = plan_writer_module.write_yaml
+
+    def counting_load(path: Path) -> dict[str, object]:
+        reads[path] += 1
+        return orig_load(path)
+
+    def counting_write(path: Path, data: Any) -> None:  # noqa: ANN401
+        writes[path] += 1
+        orig_write(path, data)
+
+    monkeypatch.setattr(plan_writer_module, "load_raw_yaml", counting_load)
+    monkeypatch.setattr(plan_writer_module, "write_yaml", counting_write)
+
+    handled = apply_group_updates(
+        tmp_path,
+        [
+            GroupUpdate(
+                "imported-bgp",
+                tests=("BGP-2",),
+                create_entry={"name": "bgp", "tests": ["BGP-2"]},
+            ),
+            GroupUpdate(
+                "imported-ospf",
+                tests=("OSPF-1",),
+                create_entry={"name": "ospf", "tests": ["OSPF-1"]},
+            ),
+            GroupUpdate(
+                "imported-isis",
+                tests=("ISIS-1",),
+                create_entry={"name": "isis", "tests": ["ISIS-1"]},
+            ),
+            GroupUpdate(
+                "imported",
+                groups=("imported-bgp", "imported-ospf", "imported-isis"),
+                create_entry={"groups": ["imported-bgp", "imported-ospf"]},
+            ),
+        ],
+        default_path=default_path,
+    )
+
+    assert handled == {"imported-bgp", "imported-ospf", "imported-isis", "imported"}
+    assert reads == {nested: 1, default_path: 1}
+    assert writes == {nested: 1, default_path: 1}
+    assert _read(nested)["test_case_groups"] == {
+        "imported-bgp": {"tests": ["BGP-1", "BGP-2"]}
+    }
+    assert _read(default_path)["test_case_groups"] == {
+        "imported": {"groups": ["imported-bgp", "imported-ospf", "imported-isis"]},
+        "imported-ospf": {"name": "ospf", "tests": ["OSPF-1"]},
+        "imported-isis": {"name": "isis", "tests": ["ISIS-1"]},
+    }

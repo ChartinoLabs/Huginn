@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import yaml
 from typer.testing import CliRunner, Result
 
 import huginn.catalog_import as catalog_import_module
+import huginn.plan_writer as plan_writer_module
 from huginn.catalog_import import (
     Catalog,
     CatalogImportError,
@@ -721,6 +723,86 @@ def test_existing_job_with_other_selector_is_left_alone(
     assert PEERS_UP in plan.skipped_jobs
 
 
+def test_shared_job_split_across_test_cases_is_skipped_when_covered(
+    no_always_catalog: Catalog,
+) -> None:
+    """Split OS test cases covering the union of targets are skipped cleanly."""
+    existing = {
+        "BGP-ALPHA": TestCaseDefinition(
+            test_id="BGP-ALPHA",
+            title="Peers alpha",
+            job=PEERS_UP,
+            target=TargetDefinition(os=["alpha"]),
+        ),
+        "BGP-ALPHAOS": TestCaseDefinition(
+            test_id="BGP-ALPHAOS",
+            title="Peers alphaos",
+            job=PEERS_UP,
+            target=TargetDefinition(os=["alphaos"]),
+        ),
+    }
+    scope = _scope(
+        ("r1", "alpha", ["peer sessions"]),
+        ("r2", "alphaos", ["peer sessions"]),
+    )
+    plan = compute_import_plan(no_always_catalog, scope, _plan(existing))
+    assert plan.target_updates == ()
+    assert PEERS_UP in plan.skipped_jobs
+    assert PEERS_UP not in _jobs(plan)
+
+
+def test_shared_job_with_missing_target_does_not_mutate_arbitrary_test_case(
+    no_always_catalog: Catalog,
+) -> None:
+    """Multiple test cases sharing a job are not arbitrarily mutated."""
+    existing = {
+        "BGP-IOSXE": TestCaseDefinition(
+            test_id="BGP-IOSXE",
+            title="Peers alpha",
+            job=PEERS_UP,
+            target=TargetDefinition(os=["alpha"]),
+        ),
+        "BGP-NXOS": TestCaseDefinition(
+            test_id="BGP-NXOS",
+            title="Peers alpha-os",
+            job=PEERS_UP,
+            target=TargetDefinition(os=["alpha-os"]),
+        ),
+    }
+    scope = _scope(
+        ("r1", "alpha", ["peer sessions"]),
+        ("r2", "alpha-os", ["peer sessions"]),
+        ("r3", "alphaos", ["peer sessions"]),
+    )
+    plan = compute_import_plan(no_always_catalog, scope, _plan(existing))
+    assert plan.target_updates == ()
+    assert PEERS_UP in plan.skipped_jobs
+
+
+def test_shared_job_with_untargeted_case_is_skipped(
+    no_always_catalog: Catalog,
+) -> None:
+    """If any existing test case for a job has no target, all targets are covered."""
+    existing = {
+        "BGP-ALL": TestCaseDefinition(
+            test_id="BGP-ALL",
+            title="Peers all",
+            job=PEERS_UP,
+            target=None,
+        ),
+        "BGP-ALPHA": TestCaseDefinition(
+            test_id="BGP-ALPHA",
+            title="Peers alpha",
+            job=PEERS_UP,
+            target=TargetDefinition(os=["alpha"]),
+        ),
+    }
+    scope = _scope(("r1", "alphaos", ["peer sessions"]))
+    plan = compute_import_plan(no_always_catalog, scope, _plan(existing))
+    assert plan.target_updates == ()
+    assert PEERS_UP in plan.skipped_jobs
+
+
 def test_reimport_after_apply_changes_nothing(no_always_catalog: Catalog) -> None:
     """Running the same import again on its own output plans no changes."""
     scope = _scope(("r1", "alpha", ["peering"]))
@@ -1143,21 +1225,23 @@ def test_device_targeting_rejects_unknown_devices(project: Path) -> None:
 
 
 def test_import_checks_parent_and_scenarios_before_writing(project: Path) -> None:
-    """A missing parent group or scenarios file fails before any file changes."""
+    """A missing parent group or scenarios mapping fails before any file changes."""
     result = _import(project, "--parent-group", "nope")
     assert result.exit_code == 1
     assert "Parent group 'nope' not found" in result.output
 
-    (project / "test_plan" / "scenarios.yaml").rename(project / "elsewhere.yaml")
-    (project / "test_plan" / "groups" / "s.yaml").write_text(
-        yaml.safe_dump(
-            {"scenarios": {"s": {"phases": {"pre": {"test_case_groups": ["base"]}}}}}
-        )
+    plan_path = project / "test_plan"
+    import_plan = compute_import_plan(
+        load_catalog(CATALOG_DIR),
+        _scope(("r1", "alpha", ["peering"])),
+        load_test_plan(plan_path),
+        ImportOptions(phases=("pre",)),
     )
-    result = _import(project, "--phase", "pre")
-    assert result.exit_code == 1
-    assert "No scenarios.yaml" in result.output
-    assert not (project / "test_plan" / "test_cases").exists()
+    (plan_path / "scenarios.yaml").unlink()
+    with pytest.raises(CatalogImportError, match="No scenarios mapping"):
+        apply_import_plan(plan_path, import_plan)
+    assert not (plan_path / "test_cases").exists()
+    assert not (plan_path / "groups" / "catalog-import.yaml").exists()
 
 
 def test_import_json_report_then_write(project: Path) -> None:
@@ -1295,3 +1379,165 @@ def test_cli_import_rejects_unsafe_group_without_writing_outside_plan(
     assert "Invalid group_id" in result.output
     assert not (project / "evil.yaml").exists()
     assert not (project / "test_plan" / "test_cases").exists()
+
+
+def test_apply_updates_nested_and_root_group_files_without_duplicates(
+    tmp_path: Path,
+) -> None:
+    """Nested group files and root ``groups.yaml`` are updated in place."""
+    plan_path = tmp_path / "test_plan"
+    nested = plan_path / "groups" / "routing" / "bgp.yaml"
+    nested.parent.mkdir(parents=True)
+    nested.write_text(
+        yaml.safe_dump(
+            {
+                "test_case_groups": {
+                    "catalog-import-peer-sessions": {
+                        "name": "peer sessions",
+                        "tests": ["1.0.0"],
+                    }
+                }
+            }
+        )
+    )
+    root_groups = plan_path / "groups.yaml"
+    root_groups.write_text(
+        yaml.safe_dump(
+            {
+                "test_case_groups": {
+                    "baseline": {"groups": ["catalog-import-peer-sessions"]}
+                }
+            }
+        )
+    )
+    (plan_path / "test_cases.yaml").write_text(
+        yaml.safe_dump(
+            {"test_cases": {"1.0.0": {"title": "Ping", "job": "jobs/ping.py"}}}
+        )
+    )
+    (plan_path / "scenarios.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "scenarios": {
+                    "s": {"phases": {"pre": {"test_case_groups": ["baseline"]}}}
+                }
+            }
+        )
+    )
+
+    import_plan = compute_import_plan(
+        load_catalog(CATALOG_DIR),
+        _scope(("r1", "alpha", ["peering"])),
+        load_test_plan(plan_path),
+        ImportOptions(parent_group="baseline"),
+    )
+    apply_import_plan(plan_path, import_plan)
+
+    nested_groups = _load(nested)["test_case_groups"]
+    assert len(nested_groups["catalog-import-peer-sessions"]["tests"]) == 3
+    root_baseline = _load(root_groups)["test_case_groups"]["baseline"]
+    assert root_baseline["groups"] == [
+        "catalog-import-peer-sessions",
+        "catalog-import",
+    ]
+    created_groups = _load(plan_path / "groups" / "catalog-import.yaml")[
+        "test_case_groups"
+    ]
+    assert "catalog-import-peer-sessions" not in created_groups
+    assert "baseline" not in created_groups
+    loaded = load_test_plan(plan_path)
+    assert "catalog-import" in loaded.test_case_groups
+
+
+def test_apply_updates_multi_file_and_yml_scenarios(tmp_path: Path) -> None:
+    """Phases are updated across ``scenarios/*.yaml`` and ``.yml`` files."""
+    plan_path, _ = _write_cli_inputs(tmp_path)
+    (plan_path / "scenarios.yaml").unlink()
+    scenarios_dir = plan_path / "scenarios"
+    scenarios_dir.mkdir()
+    core = scenarios_dir / "core.yaml"
+    edge = scenarios_dir / "edge.yml"
+    core.write_text(
+        yaml.safe_dump(
+            {"scenarios": {"core": {"phases": {"pre": {"test_case_groups": ["base"]}}}}}
+        )
+    )
+    edge.write_text(
+        yaml.safe_dump(
+            {"scenarios": {"edge": {"phases": {"pre": {"test_case_groups": ["base"]}}}}}
+        )
+    )
+
+    import_plan = compute_import_plan(
+        load_catalog(CATALOG_DIR),
+        _scope(("r1", "alpha", ["peering"])),
+        load_test_plan(plan_path),
+        ImportOptions(phases=("pre",)),
+    )
+    apply_import_plan(plan_path, import_plan)
+
+    assert _load(core)["scenarios"]["core"]["phases"]["pre"]["test_case_groups"] == [
+        "base",
+        "catalog-import",
+    ]
+    assert _load(edge)["scenarios"]["edge"]["phases"]["pre"]["test_case_groups"] == [
+        "base",
+        "catalog-import",
+    ]
+
+
+def test_apply_batches_group_and_target_yaml_io(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Creating child groups and widening targets parse and write each file once."""
+    plan_path, _ = _write_cli_inputs(tmp_path)
+    catalog = load_catalog(CATALOG_DIR)
+
+    # First import: 5 test cases across 3 child groups + 1 import group.
+    first_plan = compute_import_plan(
+        catalog,
+        _scope(("r1", "alphaos", ["peering"])),
+        load_test_plan(plan_path),
+    )
+    assert len({tc.group_id for tc in first_plan.new_test_cases}) == 3
+
+    reads: Counter[Path] = Counter()
+    writes: Counter[Path] = Counter()
+    orig_load = plan_writer_module.load_raw_yaml
+    orig_write = plan_writer_module.write_yaml
+
+    def counting_load(path: Path) -> dict[str, object]:
+        reads[path] += 1
+        return orig_load(path)
+
+    def counting_write(path: Path, data: Any) -> None:  # noqa: ANN401
+        writes[path] += 1
+        orig_write(path, data)
+
+    monkeypatch.setattr(plan_writer_module, "load_raw_yaml", counting_load)
+    monkeypatch.setattr(plan_writer_module, "write_yaml", counting_write)
+
+    apply_import_plan(plan_path, first_plan, verify=False)
+
+    assert all(count <= 1 for count in reads.values())
+    assert writes == {
+        plan_path / "groups" / "catalog-import.yaml": 1,
+        plan_path / "test_cases" / "catalog-import.yaml": 1,
+    }
+
+    # Second import: widen all 5 test cases with a new OS target.
+    reads.clear()
+    writes.clear()
+    second_plan = compute_import_plan(
+        catalog,
+        _scope(("r1", "alphaos", ["peering"]), ("r2", "alpha", ["peering"])),
+        load_test_plan(plan_path),
+    )
+    assert len(second_plan.target_updates) == 5
+    assert second_plan.new_test_cases == ()
+
+    apply_import_plan(plan_path, second_plan, verify=False)
+
+    assert all(count <= 1 for count in reads.values())
+    assert writes == {plan_path / "test_cases" / "catalog-import.yaml": 1}
+    load_test_plan(plan_path)
