@@ -2890,11 +2890,11 @@
 </tr>
 <tr>
 <td>Netmiko (Paramiko)</td>
-<td>Huginn sets <code>ssh_strict</code> and <code>system_host_keys</code> from <code>auth_strict_key</code>. By default Paramiko reads <code>~/.ssh/known_hosts</code>. A boolean <code>ssh_known_hosts_file</code> controls this lookup. A path enables <code>alt_host_keys</code> and supplies <code>alt_key_file</code>.</td>
+<td>With <code>auth_strict_key: true</code> (the default), Paramiko reads <code>~/.ssh/known_hosts</code>, or only <code>alt_key_file</code> when <code>ssh_known_hosts_file</code> is a path (<code>system_host_keys: false</code>). A boolean <code>ssh_known_hosts_file</code> controls system lookup. With <code>auth_strict_key: false</code>, no host key files are loaded by default.</td>
 </tr>
 </tbody>
 </table>
-<p>On Netmiko, explicit <code>ssh_strict</code>, <code>system_host_keys</code>, <code>alt_host_keys</code> and <code>alt_key_file</code> options take precedence individually. Paramiko checks the user's file first. To trust only the specified file, set <code>system_host_keys: false</code> and provide <code>ssh_known_hosts_file</code> with a path. A rejected key raises a <code>ConnectionError</code> identifying the host and the reason.</p>
+<p>On Netmiko, explicit <code>ssh_strict</code>, <code>system_host_keys</code>, <code>alt_host_keys</code> and <code>alt_key_file</code> options take precedence individually. To also check <code>~/.ssh/known_hosts</code> alongside a pinned <code>ssh_known_hosts_file</code> path, set <code>system_host_keys: true</code> explicitly (Paramiko checks <code>~/.ssh/known_hosts</code> first). A rejected key raises a <code>ConnectionError</code> identifying the host and the reason.</p>
 <h5 id="ssh-key-authentication">SSH Key Authentication<a class="headerlink" href="#ssh-key-authentication" title="Permanent link">&para;</a></h5>
 <p>The SSH and NETCONF brokers offer SSH keys as follows:</p>
 <ul>
