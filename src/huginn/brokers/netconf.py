@@ -12,6 +12,7 @@ from scrapli.exceptions import (
     ScrapliTimeout,
 )
 from scrapli_netconf import AsyncNetconfDriver
+from scrapli_netconf.response import NetconfResponse
 
 from huginn.brokers._scrapli_auth import build_auth_kwargs
 from huginn.brokers._scrapli_errors import translate_open_error
@@ -230,6 +231,38 @@ class NETCONFBroker:
         config = self._configs[handle.device_name]
         return await self.connect(config)
 
+    @staticmethod
+    def _raise_if_failed(
+        response: NetconfResponse,
+        *,
+        operation: str,
+        device_name: str,
+        error_cls: type[ConfigurationError] | type[OperationError],
+    ) -> None:
+        """Raise a broker exception if a NETCONF response indicates an RPC error.
+
+        Args:
+            response: The NETCONF response returned by scrapli_netconf.
+            operation: Operation name included in the error message.
+            device_name: Target device name included in the error message.
+            error_cls: Exception class to raise when the response failed.
+
+        Raises:
+            ConfigurationError: If response failed and error_cls is ConfigurationError.
+            OperationError: If response failed and error_cls is OperationError.
+        """
+        if not response.failed:
+            return
+
+        error_messages = getattr(response, "error_messages", None)
+        if isinstance(error_messages, (list, tuple)):
+            messages = [str(msg).strip() for msg in error_messages if str(msg).strip()]
+            detail = "; ".join(messages) if messages else response.result
+        else:
+            detail = response.result
+
+        raise error_cls(f"{operation} failed on {device_name}: {detail}")
+
     async def execute(
         self,
         handle: ConnectionHandle,
@@ -262,17 +295,26 @@ class NETCONFBroker:
         start_time = time.monotonic()
         try:
             response = await driver.rpc(filter_=command)
+            elapsed_ms = (time.monotonic() - start_time) * 1000
+
+            self._raise_if_failed(
+                response,
+                operation="RPC",
+                device_name=handle.device_name,
+                error_cls=OperationError,
+            )
+
+            return CommandResult(
+                output=response.result,
+                elapsed_ms=elapsed_ms,
+                cached=False,
+            )
+        except OperationError:
+            raise
         except ScrapliTimeout as e:
             raise TimeoutError(f"RPC timed out on {handle.device_name}: {e}") from e
         except Exception as e:
             raise OperationError(f"RPC failed on {handle.device_name}: {e}") from e
-        elapsed_ms = (time.monotonic() - start_time) * 1000
-
-        return CommandResult(
-            output=response.result,
-            elapsed_ms=elapsed_ms,
-            cached=False,
-        )
 
     async def configure(
         self,
@@ -343,11 +385,20 @@ class NETCONFBroker:
 
             elapsed_ms = (time.monotonic() - start_time) * 1000
 
+            self._raise_if_failed(
+                response,
+                operation="GET",
+                device_name=handle.device_name,
+                error_cls=OperationError,
+            )
+
             return CommandResult(
                 output=response.result,
                 elapsed_ms=elapsed_ms,
                 cached=False,
             )
+        except OperationError:
+            raise
         except ScrapliTimeout as e:
             raise TimeoutError(f"GET timed out on {handle.device_name}: {e}") from e
         except Exception as e:
@@ -387,11 +438,12 @@ class NETCONFBroker:
             response = await driver.edit_config(config=config, target=target)
             elapsed_ms = (time.monotonic() - start_time) * 1000
 
-            # Check if the response indicates an error
-            if response.failed:
-                raise ConfigurationError(
-                    f"edit-config failed on {handle.device_name}: {response.result}"
-                )
+            self._raise_if_failed(
+                response,
+                operation="edit-config",
+                device_name=handle.device_name,
+                error_cls=ConfigurationError,
+            )
 
             return CommandResult(
                 output=response.result,
@@ -425,6 +477,7 @@ class NETCONFBroker:
 
         Raises:
             NotConnectedError: If not connected.
+            TimeoutError: If the lock operation times out.
             OperationError: If the lock operation fails.
         """
         if handle.device_name not in self._connections:
@@ -437,11 +490,22 @@ class NETCONFBroker:
             response = await driver.lock(target=target)
             elapsed_ms = (time.monotonic() - start_time) * 1000
 
+            self._raise_if_failed(
+                response,
+                operation="lock",
+                device_name=handle.device_name,
+                error_cls=OperationError,
+            )
+
             return CommandResult(
                 output=response.result,
                 elapsed_ms=elapsed_ms,
                 cached=False,
             )
+        except OperationError:
+            raise
+        except ScrapliTimeout as e:
+            raise TimeoutError(f"lock timed out on {handle.device_name}: {e}") from e
         except Exception as e:
             raise OperationError(f"lock failed on {handle.device_name}: {e}") from e
 
@@ -461,6 +525,7 @@ class NETCONFBroker:
 
         Raises:
             NotConnectedError: If not connected.
+            TimeoutError: If the unlock operation times out.
             OperationError: If the unlock operation fails.
         """
         if handle.device_name not in self._connections:
@@ -473,11 +538,22 @@ class NETCONFBroker:
             response = await driver.unlock(target=target)
             elapsed_ms = (time.monotonic() - start_time) * 1000
 
+            self._raise_if_failed(
+                response,
+                operation="unlock",
+                device_name=handle.device_name,
+                error_cls=OperationError,
+            )
+
             return CommandResult(
                 output=response.result,
                 elapsed_ms=elapsed_ms,
                 cached=False,
             )
+        except OperationError:
+            raise
+        except ScrapliTimeout as e:
+            raise TimeoutError(f"unlock timed out on {handle.device_name}: {e}") from e
         except Exception as e:
             raise OperationError(f"unlock failed on {handle.device_name}: {e}") from e
 
@@ -492,6 +568,7 @@ class NETCONFBroker:
 
         Raises:
             NotConnectedError: If not connected.
+            TimeoutError: If the commit times out.
             ConfigurationError: If the commit fails.
         """
         if handle.device_name not in self._connections:
@@ -504,11 +581,22 @@ class NETCONFBroker:
             response = await driver.commit()
             elapsed_ms = (time.monotonic() - start_time) * 1000
 
+            self._raise_if_failed(
+                response,
+                operation="commit",
+                device_name=handle.device_name,
+                error_cls=ConfigurationError,
+            )
+
             return CommandResult(
                 output=response.result,
                 elapsed_ms=elapsed_ms,
                 cached=False,
             )
+        except ConfigurationError:
+            raise
+        except ScrapliTimeout as e:
+            raise TimeoutError(f"commit timed out on {handle.device_name}: {e}") from e
         except Exception as e:
             raise ConfigurationError(
                 f"commit failed on {handle.device_name}: {e}"
@@ -525,6 +613,7 @@ class NETCONFBroker:
 
         Raises:
             NotConnectedError: If not connected.
+            TimeoutError: If the discard times out.
             OperationError: If the discard fails.
         """
         if handle.device_name not in self._connections:
@@ -537,10 +626,21 @@ class NETCONFBroker:
             response = await driver.discard()
             elapsed_ms = (time.monotonic() - start_time) * 1000
 
+            self._raise_if_failed(
+                response,
+                operation="discard",
+                device_name=handle.device_name,
+                error_cls=OperationError,
+            )
+
             return CommandResult(
                 output=response.result,
                 elapsed_ms=elapsed_ms,
                 cached=False,
             )
+        except OperationError:
+            raise
+        except ScrapliTimeout as e:
+            raise TimeoutError(f"discard timed out on {handle.device_name}: {e}") from e
         except Exception as e:
             raise OperationError(f"discard failed on {handle.device_name}: {e}") from e

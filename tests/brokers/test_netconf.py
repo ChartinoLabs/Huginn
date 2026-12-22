@@ -9,6 +9,8 @@ from scrapli.exceptions import (
     ScrapliTimeout,
 )
 from scrapli_netconf import AsyncNetconfDriver
+from scrapli_netconf.constants import NetconfVersion
+from scrapli_netconf.response import NetconfResponse
 
 from huginn.brokers import (
     AuthenticationError,
@@ -21,6 +23,7 @@ from huginn.brokers import (
     InvalidHandleError,
     NETCONFBroker,
     NotConnectedError,
+    OperationError,
     TimeoutError,
 )
 
@@ -357,6 +360,7 @@ class TestExecute:
             mock_driver.server_capabilities = []
             mock_response = MagicMock()
             mock_response.result = "<rpc-reply>...</rpc-reply>"
+            mock_response.failed = False
             mock_driver.rpc.return_value = mock_response
             mock_driver_class.return_value = mock_driver
 
@@ -393,6 +397,65 @@ class TestExecute:
             with pytest.raises(TimeoutError):
                 await broker.execute(connection_handle, "<get-schema/>")
 
+    @pytest.mark.asyncio
+    async def test_execute_rpc_error_raises_operation_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test execute raises OperationError when response indicates RPC failure."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = (
+                "<rpc-reply><rpc-error>"
+                "<error-message>Unknown schema</error-message>"
+                "</rpc-error></rpc-reply>"
+            )
+            mock_response.failed = True
+            mock_response.error_messages = ["Unknown schema"]
+            mock_driver.rpc.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.execute(connection_handle, "<get-schema/>")
+
+            assert str(exc_info.value) == "RPC failed on router1: Unknown schema"
+
+    @pytest.mark.asyncio
+    async def test_execute_rpc_error_falls_back_to_result(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test execute falls back to response.result when error_messages is empty."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = (
+                "<rpc-reply><rpc-error>"
+                "<error-tag>operation-failed</error-tag>"
+                "</rpc-error></rpc-reply>"
+            )
+            mock_response.failed = True
+            mock_response.error_messages = []
+            mock_driver.rpc.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.execute(connection_handle, "<get-schema/>")
+
+            assert "RPC failed on router1:" in str(exc_info.value)
+            assert "<error-tag>operation-failed</error-tag>" in str(exc_info.value)
+
 
 class TestConfigure:
     """Tests for configure method (unsupported)."""
@@ -424,6 +487,7 @@ class TestGet:
             mock_driver.server_capabilities = []
             mock_response = MagicMock()
             mock_response.result = "<data><interfaces/></data>"
+            mock_response.failed = False
             mock_driver.get.return_value = mock_response
             mock_driver_class.return_value = mock_driver
 
@@ -447,6 +511,7 @@ class TestGet:
             mock_driver.server_capabilities = []
             mock_response = MagicMock()
             mock_response.result = "<data><config/></data>"
+            mock_response.failed = False
             mock_driver.get_config.return_value = mock_response
             mock_driver_class.return_value = mock_driver
 
@@ -488,6 +553,91 @@ class TestGet:
 
             with pytest.raises(TimeoutError):
                 await broker.get(connection_handle, "<interfaces/>")
+
+    @pytest.mark.asyncio
+    async def test_get_rpc_error_raises_operation_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test GET raises OperationError when response indicates RPC failure."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = "<rpc-reply><rpc-error/></rpc-reply>"
+            mock_response.failed = True
+            mock_response.error_messages = ["Access denied"]
+            mock_driver.get.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.get(connection_handle, "<interfaces/>")
+
+            assert str(exc_info.value) == "GET failed on router1: Access denied"
+
+    @pytest.mark.asyncio
+    async def test_get_config_rpc_error_raises_operation_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test get-config raises OperationError when response indicates RPC failure."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = "<rpc-reply><rpc-error/></rpc-reply>"
+            mock_response.failed = True
+            mock_response.error_messages = ["Unknown datastore"]
+            mock_driver.get_config.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.get(connection_handle, "<interfaces/>", source="candidate")
+
+            assert str(exc_info.value) == "GET failed on router1: Unknown datastore"
+
+    @pytest.mark.asyncio
+    async def test_get_real_netconf_response_rpc_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test real NetconfResponse with rpc-error raises OperationError."""
+        real_response = NetconfResponse(
+            netconf_version=NetconfVersion.VERSION_1_0,
+            xml_input=MagicMock(),
+            host="192.168.1.1",
+            channel_input="<get/>",
+        )
+        real_response.record_response(
+            b"<rpc-reply><rpc-error>"
+            b"<error-type>protocol</error-type>"
+            b"<error-tag>access-denied</error-tag>"
+            b"<error-message>Authorization failed</error-message>"
+            b"</rpc-error></rpc-reply>]]>]]>"
+        )
+
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_driver.get.return_value = real_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.get(connection_handle, "<interfaces/>")
+
+            assert str(exc_info.value) == "GET failed on router1: Authorization failed"
 
 
 class TestEdit:
@@ -579,6 +729,37 @@ class TestEdit:
             assert "edit-config failed" in str(exc_info.value)
 
     @pytest.mark.asyncio
+    async def test_edit_failure_uses_error_messages(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test edit-config failure includes parsed rpc-error messages."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = "<rpc-reply><rpc-error/></rpc-reply>"
+            mock_response.failed = True
+            mock_response.error_messages = ["Invalid leaf value", "Missing element"]
+            mock_driver.edit_config.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(ConfigurationError) as exc_info:
+                await broker.edit(
+                    connection_handle,
+                    "<config><invalid/></config>",
+                )
+
+            assert (
+                str(exc_info.value)
+                == "edit-config failed on router1: Invalid leaf value; Missing element"
+            )
+
+    @pytest.mark.asyncio
     async def test_edit_not_connected(
         self, broker: NETCONFBroker, connection_handle: ConnectionHandle
     ) -> None:
@@ -622,6 +803,7 @@ class TestLockUnlock:
             mock_driver.server_capabilities = []
             mock_response = MagicMock()
             mock_response.result = "<rpc-reply><ok/></rpc-reply>"
+            mock_response.failed = False
             mock_driver.lock.return_value = mock_response
             mock_driver_class.return_value = mock_driver
 
@@ -640,6 +822,52 @@ class TestLockUnlock:
             await broker.lock(connection_handle)
 
     @pytest.mark.asyncio
+    async def test_lock_rpc_error_raises_operation_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test lock raises OperationError when response indicates RPC failure."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = "<rpc-reply><rpc-error/></rpc-reply>"
+            mock_response.failed = True
+            mock_response.error_messages = ["Lock is already held"]
+            mock_driver.lock.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.lock(connection_handle, "running")
+
+            assert str(exc_info.value) == "lock failed on router1: Lock is already held"
+
+    @pytest.mark.asyncio
+    async def test_lock_timeout(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test lock timeout raises TimeoutError."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_driver.lock.side_effect = ScrapliTimeout("Lock timed out")
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(TimeoutError) as exc_info:
+                await broker.lock(connection_handle, "running")
+
+            assert "lock timed out on router1" in str(exc_info.value)
+
+    @pytest.mark.asyncio
     async def test_unlock_success(
         self,
         broker: NETCONFBroker,
@@ -652,6 +880,7 @@ class TestLockUnlock:
             mock_driver.server_capabilities = []
             mock_response = MagicMock()
             mock_response.result = "<rpc-reply><ok/></rpc-reply>"
+            mock_response.failed = False
             mock_driver.unlock.return_value = mock_response
             mock_driver_class.return_value = mock_driver
 
@@ -668,6 +897,55 @@ class TestLockUnlock:
         """Test unlock when not connected."""
         with pytest.raises(NotConnectedError):
             await broker.unlock(connection_handle)
+
+    @pytest.mark.asyncio
+    async def test_unlock_rpc_error_raises_operation_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test unlock raises OperationError when response indicates RPC failure."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = "<rpc-reply><rpc-error/></rpc-reply>"
+            mock_response.failed = True
+            mock_response.error_messages = ["Not locked by this session"]
+            mock_driver.unlock.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.unlock(connection_handle, "candidate")
+
+            assert (
+                str(exc_info.value)
+                == "unlock failed on router1: Not locked by this session"
+            )
+
+    @pytest.mark.asyncio
+    async def test_unlock_timeout(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test unlock timeout raises TimeoutError."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_driver.unlock.side_effect = ScrapliTimeout("Unlock timed out")
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(TimeoutError) as exc_info:
+                await broker.unlock(connection_handle, "candidate")
+
+            assert "unlock timed out on router1" in str(exc_info.value)
 
 
 class TestCommitDiscard:
@@ -686,6 +964,7 @@ class TestCommitDiscard:
             mock_driver.server_capabilities = []
             mock_response = MagicMock()
             mock_response.result = "<rpc-reply><ok/></rpc-reply>"
+            mock_response.failed = False
             mock_driver.commit.return_value = mock_response
             mock_driver_class.return_value = mock_driver
 
@@ -725,6 +1004,55 @@ class TestCommitDiscard:
             assert "commit failed" in str(exc_info.value)
 
     @pytest.mark.asyncio
+    async def test_commit_rpc_error_raises_configuration_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test commit raises ConfigurationError when response indicates RPC failure."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = "<rpc-reply><rpc-error/></rpc-reply>"
+            mock_response.failed = True
+            mock_response.error_messages = ["Candidate validation failed"]
+            mock_driver.commit.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(ConfigurationError) as exc_info:
+                await broker.commit(connection_handle)
+
+            assert (
+                str(exc_info.value)
+                == "commit failed on router1: Candidate validation failed"
+            )
+
+    @pytest.mark.asyncio
+    async def test_commit_timeout(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test commit timeout raises TimeoutError."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_driver.commit.side_effect = ScrapliTimeout("Commit timed out")
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(TimeoutError) as exc_info:
+                await broker.commit(connection_handle)
+
+            assert "commit timed out on router1" in str(exc_info.value)
+
+    @pytest.mark.asyncio
     async def test_discard_success(
         self,
         broker: NETCONFBroker,
@@ -737,6 +1065,7 @@ class TestCommitDiscard:
             mock_driver.server_capabilities = []
             mock_response = MagicMock()
             mock_response.result = "<rpc-reply><ok/></rpc-reply>"
+            mock_response.failed = False
             mock_driver.discard.return_value = mock_response
             mock_driver_class.return_value = mock_driver
 
@@ -753,6 +1082,55 @@ class TestCommitDiscard:
         """Test discard when not connected."""
         with pytest.raises(NotConnectedError):
             await broker.discard_changes(connection_handle)
+
+    @pytest.mark.asyncio
+    async def test_discard_rpc_error_raises_operation_error(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test discard raises OperationError when response indicates RPC failure."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_response = MagicMock()
+            mock_response.result = "<rpc-reply><rpc-error/></rpc-reply>"
+            mock_response.failed = True
+            mock_response.error_messages = ["Candidate datastore locked"]
+            mock_driver.discard.return_value = mock_response
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(OperationError) as exc_info:
+                await broker.discard_changes(connection_handle)
+
+            assert (
+                str(exc_info.value)
+                == "discard failed on router1: Candidate datastore locked"
+            )
+
+    @pytest.mark.asyncio
+    async def test_discard_timeout(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test discard timeout raises TimeoutError."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_driver.discard.side_effect = ScrapliTimeout("Discard timed out")
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(TimeoutError) as exc_info:
+                await broker.discard_changes(connection_handle)
+
+            assert "discard timed out on router1" in str(exc_info.value)
 
 
 class TestProtocolCompliance:
