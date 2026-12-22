@@ -11,6 +11,7 @@ from huginn.brokers import (
     CapabilityError,
     ConfigurationError,
     ConnectionConfig,
+    ConnectionError,
     ConnectionHandle,
     ConnectionState,
     HTTPBroker,
@@ -156,6 +157,45 @@ class TestConnect:
 
             call_kwargs = mock_session_class.call_args.kwargs
             assert call_kwargs["base_url"] == "https://custom.api.com/v2"
+
+    @pytest.mark.asyncio
+    async def test_connect_closes_connector_when_client_session_raises(
+        self, broker: HTTPBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """TCPConnector is closed if aiohttp.ClientSession() fails to initialize."""
+        mock_connector = AsyncMock()
+        with (
+            patch(
+                "huginn.brokers.http.aiohttp.TCPConnector",
+                return_value=mock_connector,
+            ),
+            patch(
+                "huginn.brokers.http.aiohttp.ClientSession",
+                side_effect=ValueError("invalid base_url"),
+            ),
+        ):
+            with pytest.raises(ConnectionError, match="Failed to create HTTP session"):
+                await broker.connect(connection_config)
+
+        mock_connector.close.assert_awaited_once()
+        assert connection_config.device_name not in broker._sessions
+
+    @pytest.mark.asyncio
+    async def test_connect_repeat_closes_previous_session(
+        self, broker: HTTPBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Calling connect() twice for the same device closes the prior session."""
+        first_session = AsyncMock()
+        second_session = AsyncMock()
+        with patch(
+            "huginn.brokers.http.aiohttp.ClientSession",
+            side_effect=[first_session, second_session],
+        ):
+            await broker.connect(connection_config)
+            await broker.connect(connection_config)
+
+        first_session.close.assert_awaited_once()
+        assert broker._sessions[connection_config.device_name] is second_session
 
 
 class TestDisconnect:
