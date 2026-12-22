@@ -332,7 +332,7 @@ async def _execute_and_persist(
             hooks=hooks,
         )
 
-    summary = _build_summary(executed_scenarios)
+    summary = _build_summary(executed_scenarios, aborted=hooks.aborted)
     completed_at = datetime.now().astimezone()
     result = RunResult(
         summary=summary,
@@ -2906,15 +2906,33 @@ def _apply_target_filters(
     return filtered
 
 
+def _has_hook_abort(test_cases: list[ExecutedTestCase]) -> bool:
+    """Return True when any test case was blocked by a hook abort."""
+    return any(
+        test_case.block_kind == BlockKind.HOOK_ABORT.value for test_case in test_cases
+    )
+
+
 def _derive_group_status(test_cases: list[ExecutedTestCase]) -> ResultStatus:
-    return _derive_status_from_values([test_case.status for test_case in test_cases])
+    return _derive_status_from_values(
+        [test_case.status for test_case in test_cases],
+        has_hook_abort=_has_hook_abort(test_cases),
+    )
 
 
 def _derive_phase_status(groups: list[ExecutedTestCaseGroup]) -> ResultStatus:
-    return _derive_status_from_values([group.status for group in groups])
+    test_cases = [test_case for group in groups for test_case in group.test_cases]
+    return _derive_status_from_values(
+        [group.status for group in groups],
+        has_hook_abort=_has_hook_abort(test_cases),
+    )
 
 
-def _derive_status_from_values(statuses: list[str]) -> ResultStatus:
+def _derive_status_from_values(
+    statuses: list[str],
+    *,
+    has_hook_abort: bool = False,
+) -> ResultStatus:
     """Roll statuses up into one, in precedence order.
 
     LOST_APPLICABILITY is a failure, so it outranks every passing status. It
@@ -2922,9 +2940,15 @@ def _derive_status_from_values(statuses: list[str]) -> ResultStatus:
     state that was compared, which is the more specific result to surface; a
     lost device is still visible in its own check and in the summary count.
 
-    BLOCKED is otherwise left out of the rollup, but when every value is
-    BLOCKED the rollup is BLOCKED. Only a hook abort produces that, for
-    example at ``run_start``, when no test case ran at all.
+    A hook abort fails the run, so when any contained test case was blocked by
+    ``BlockKind.HOOK_ABORT`` (and no higher-precedence failure occurred), the
+    rollup is BLOCKED even if earlier tests passed. Learning-mode blocks
+    (``BlockKind.DEPENDENCY_NOT_LEARNED``) do not override PASSED.
+
+    When no failure or hook abort occurred and no item PASSED, a non-empty set
+    of non-passing outcomes never rolls up to PASSED: all NOT_APPLICABLE yields
+    NOT_APPLICABLE, any BLOCKED yields BLOCKED, and SKIPPED/NOT_APPLICABLE
+    mixes yield SKIPPED.
     """
     if _contains_status(statuses, ResultStatus.ERRORED):
         return ResultStatus.ERRORED
@@ -2932,12 +2956,21 @@ def _derive_status_from_values(statuses: list[str]) -> ResultStatus:
         return ResultStatus.FAILED
     if _contains_status(statuses, ResultStatus.LOST_APPLICABILITY):
         return ResultStatus.LOST_APPLICABILITY
+    if has_hook_abort:
+        return ResultStatus.BLOCKED
+    if not statuses:
+        return ResultStatus.PASSED
+    if _contains_status(statuses, ResultStatus.PASSED):
+        return ResultStatus.PASSED
     if _all_statuses_match(statuses, ResultStatus.NOT_APPLICABLE):
         return ResultStatus.NOT_APPLICABLE
-    if _all_statuses_match(statuses, ResultStatus.SKIPPED):
-        return ResultStatus.SKIPPED
-    if _all_statuses_match(statuses, ResultStatus.BLOCKED):
+    if _contains_status(statuses, ResultStatus.BLOCKED):
         return ResultStatus.BLOCKED
+    if _all_statuses_in(
+        statuses,
+        {ResultStatus.SKIPPED, ResultStatus.NOT_APPLICABLE},
+    ):
+        return ResultStatus.SKIPPED
     return ResultStatus.PASSED
 
 
@@ -2951,11 +2984,24 @@ def _all_statuses_match(statuses: list[str], status: ResultStatus) -> bool:
     return bool(statuses) and all(value == status.value for value in statuses)
 
 
-def _build_summary(scenarios: list[ExecutedScenario]) -> RunSummary:
+def _all_statuses_in(statuses: list[str], allowed: set[ResultStatus]) -> bool:
+    """Return True when statuses is non-empty and every value is in allowed."""
+    allowed_values = {status.value for status in allowed}
+    return bool(statuses) and all(value in allowed_values for value in statuses)
+
+
+def _build_summary(
+    scenarios: list[ExecutedScenario],
+    *,
+    aborted: RunAbort | None = None,
+) -> RunSummary:
     test_cases = _collect_test_cases(scenarios)
     statuses = [test_case.status for test_case in test_cases]
     counts = Counter(statuses)
-    overall_status = _derive_status_from_values(statuses).value
+    overall_status = _derive_status_from_values(
+        statuses,
+        has_hook_abort=aborted is not None or _has_hook_abort(test_cases),
+    ).value
     return RunSummary(
         status=overall_status,
         total=len(statuses),
@@ -2986,4 +3032,13 @@ def _collect_test_cases(scenarios: list[ExecutedScenario]) -> list[ExecutedTestC
 
 def _derive_scenario_status(phases: list[ExecutedPhase]) -> ResultStatus:
     """Derive one scenario status from its executed phases."""
-    return _derive_status_from_values([phase.status for phase in phases])
+    test_cases = [
+        test_case
+        for phase in phases
+        for group in phase.test_case_groups
+        for test_case in group.test_cases
+    ]
+    return _derive_status_from_values(
+        [phase.status for phase in phases],
+        has_hook_abort=_has_hook_abort(test_cases),
+    )

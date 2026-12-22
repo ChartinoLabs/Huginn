@@ -1,0 +1,1 @@
+Fixed status rollup so mid-run `HookAbort` blocks roll up to `blocked` instead of `passed`, and mixed `skipped` and `not_applicable` outcomes with no passing tests or checks roll up to `skipped` instead of `passed`.

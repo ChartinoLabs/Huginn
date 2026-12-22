@@ -33,6 +33,30 @@ def test_result_collector_returns_not_applicable_for_not_applicable_checks() -> 
     assert collector.derive_status() == ResultStatus.NOT_APPLICABLE
 
 
+def test_result_collector_returns_skipped_for_mixed_skipped_and_not_applicable() -> (
+    None
+):
+    """Mixed SKIPPED and NOT_APPLICABLE checks with zero PASSED yield SKIPPED."""
+    collector = ResultCollector()
+    collector.add_result(ResultStatus.NOT_APPLICABLE, "leaf-01 feature unsupported")
+    collector.add_result(ResultStatus.SKIPPED, "leaf-02 skipped by rule")
+    collector.add_result(ResultStatus.INFO, "diagnostic note")
+
+    assert collector.derive_status() == ResultStatus.SKIPPED
+
+
+def test_result_collector_returns_passed_when_passed_mixed_with_skipped_and_na() -> (
+    None
+):
+    """At least one PASSED check makes a non-failing mix roll up to PASSED."""
+    collector = ResultCollector()
+    collector.add_result(ResultStatus.NOT_APPLICABLE, "leaf-01 feature unsupported")
+    collector.add_result(ResultStatus.SKIPPED, "leaf-02 skipped")
+    collector.add_result(ResultStatus.PASSED, "leaf-03 matches")
+
+    assert collector.derive_status() == ResultStatus.PASSED
+
+
 def test_result_collector_returns_failed_when_failed_and_info_present() -> None:
     """Failure still dominates informational checks."""
     collector = ResultCollector()

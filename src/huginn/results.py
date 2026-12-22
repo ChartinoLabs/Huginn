@@ -78,7 +78,10 @@ class ResultCollector:
         non_info_checks = self._non_info_checks()
         if self._all_checks_match(non_info_checks, ResultStatus.NOT_APPLICABLE):
             return ResultStatus.NOT_APPLICABLE
-        if self._all_checks_match(non_info_checks, ResultStatus.SKIPPED):
+        if self._all_checks_in(
+            non_info_checks,
+            {ResultStatus.NOT_APPLICABLE, ResultStatus.SKIPPED},
+        ):
             return ResultStatus.SKIPPED
         return ResultStatus.PASSED
 
@@ -99,3 +102,12 @@ class ResultCollector:
     ) -> bool:
         """Return True when all checks match the given status."""
         return bool(checks) and all(check.status == status.value for check in checks)
+
+    @staticmethod
+    def _all_checks_in(
+        checks: list[CheckResult],
+        statuses: set[ResultStatus],
+    ) -> bool:
+        """Return True when checks is non-empty and all match one of statuses."""
+        allowed = {status.value for status in statuses}
+        return bool(checks) and all(check.status in allowed for check in checks)

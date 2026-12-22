@@ -6,13 +6,14 @@ from pathlib import Path
 import pytest
 from rich.table import Table
 
-from huginn.enums import ResultStatus
+from huginn.enums import BlockKind, ResultStatus
 from huginn.models import (
     CheckResult,
     ExecutedPhase,
     ExecutedScenario,
     ExecutedTestCase,
     ExecutedTestCaseGroup,
+    RunAbort,
     RunResult,
     RunSummary,
 )
@@ -21,6 +22,7 @@ from huginn.output_renderers import (
     OutcomeCounts,
     RunResultSummary,
     ValidationResultSummary,
+    format_phase_tally_line,
     render_outcome_bar,
 )
 from huginn.validation import ValidationCase, ValidationIssue, ValidationResult
@@ -404,3 +406,89 @@ def test_render_outcome_bar_segments_and_monochrome() -> None:
 
     mono = render_outcome_bar(counts, total=6, width=18, no_color=True)
     assert len(mono.plain) == 18
+
+
+@pytest.mark.parametrize(
+    ("force_terminal", "expected_prefix"),
+    [(True, "✗ Run BLOCKED"), (False, "FAIL Run BLOCKED")],
+    ids=["tty", "piped"],
+)
+def test_output_result_renders_blocked_run_as_non_passing(
+    tmp_path: Path,
+    force_terminal: bool,
+    expected_prefix: str,
+) -> None:
+    """A run with status BLOCKED renders clearly as blocked, never Run PASS."""
+    passed_case = ExecutedTestCase(
+        scenario="s1",
+        phase="pre",
+        group="g1",
+        test_id="t-pass",
+        title="Pass check",
+        status=ResultStatus.PASSED.value,
+        elapsed_seconds=0.1,
+    )
+    blocked_case = ExecutedTestCase(
+        scenario="s1",
+        phase="pre",
+        group="g1",
+        test_id="t-abort",
+        title="Aborted check",
+        status=ResultStatus.BLOCKED.value,
+        error="Run aborted by hook 'testbed-lock': Stop",
+        block_kind=BlockKind.HOOK_ABORT.value,
+    )
+    phase = ExecutedPhase(
+        identifier="pre",
+        status=ResultStatus.BLOCKED.value,
+        test_case_groups=[
+            ExecutedTestCaseGroup(
+                identifier="g1",
+                status=ResultStatus.BLOCKED.value,
+                test_cases=[passed_case, blocked_case],
+            )
+        ],
+        elapsed_seconds=0.1,
+    )
+    run_result = RunResult(
+        summary=RunSummary(
+            status=ResultStatus.BLOCKED.value,
+            total=2,
+            passed=1,
+            failed=0,
+            errored=0,
+            not_applicable=0,
+            skipped=0,
+            blocked=1,
+        ),
+        scenarios=[
+            ExecutedScenario(
+                identifier="s1",
+                status=ResultStatus.BLOCKED.value,
+                phases=[phase],
+            )
+        ],
+        elapsed_seconds=0.12,
+        aborted=RunAbort(hook="testbed-lock", event="test_case_start", reason="Stop"),
+    )
+
+    output = Output(
+        log_file=tmp_path / "huginn.log",
+        force_terminal=force_terminal,
+        no_color=True,
+    )
+    with output.console.capture() as capture:
+        output.result(RunResultSummary(result=run_result, results_path="results/run/"))
+    rendered = capture.get()
+    assert expected_prefix in rendered
+    assert "Run PASS" not in rendered
+    assert "✓ Run" not in rendered
+
+    tally = format_phase_tally_line(
+        scenario_name="s1",
+        phase=phase,
+        elapsed=0.1,
+        is_terminal=force_terminal,
+    ).plain
+    assert "BLOCKED" in tally
+    assert "Run aborted by hook 'testbed-lock': Stop" in tally
