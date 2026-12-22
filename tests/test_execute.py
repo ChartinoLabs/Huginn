@@ -17,7 +17,7 @@ from huginn.brokers.protocol import (
     ConnectionHandle,
     ConnectionState,
 )
-from huginn.cli import app
+from huginn.cli import _render_execute_results, app
 from huginn.enums import BrokerType, ConnectionProtocol
 from huginn.execute import (
     ExecuteCommandResult,
@@ -854,6 +854,103 @@ class TestExecuteCommand:
         assert expected in output
         assert "commands.yaml" in output
         assert "Traceback" not in output
+
+    @pytest.mark.parametrize("force_terminal", [True, False], ids=["tty", "non-tty"])
+    def test_render_execute_results_preserves_rich_markup_verbatim(
+        self, tmp_path: Path, force_terminal: bool
+    ) -> None:
+        """Bracketed device output renders verbatim without Rich MarkupError."""
+        raw_output = "[/configure router] [red]Interface [/0/1] down\n[/]"
+        error_text = "[/configure router] [bold]Command rejected [/0/1]"
+        results = [
+            ExecuteCommandResult(
+                device="sros-01",
+                command="show router [/0/1]",
+                broker="ssh",
+                device_os="sros",
+                raw_output=raw_output,
+                elapsed_ms=12.0,
+                error=None,
+            ),
+            ExecuteCommandResult(
+                device="sros-02",
+                command="show port [/0/1]",
+                broker="ssh",
+                device_os="sros",
+                raw_output=None,
+                elapsed_ms=5.0,
+                error=error_text,
+            ),
+        ]
+        output = Output(
+            log_file=tmp_path / "huginn.log",
+            force_terminal=force_terminal,
+            no_color=True,
+        )
+        output.console.width = 200
+
+        with output.console.capture() as capture:
+            _render_execute_results(results, output)
+
+        rendered = capture.get()
+        assert "[/configure router] [red]Interface [/0/1] down" in rendered
+        assert "[/]" in rendered
+        assert error_text in rendered
+
+    def test_execute_cli_renders_bracketed_device_output_verbatim(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`huginn execute` prints bracketed device output verbatim without crashing."""
+        testbed_file = tmp_path / "testbed.yaml"
+        testbed_file.write_text(
+            "credentials:\n"
+            "  default:\n"
+            "    username: admin\n"
+            "    password: secret\n"
+            "devices:\n"
+            "  sros-01:\n"
+            "    os: sros\n"
+            "    connections:\n"
+            "      ssh:\n"
+            "        protocol: ssh\n"
+            "        host: 10.0.0.1\n"
+        )
+        raw_output = "[/configure router] [red]Interface [/0/1] down"
+
+        async def _fake_execute_commands(
+            **_kwargs: object,
+        ) -> list[ExecuteCommandResult]:
+            return [
+                ExecuteCommandResult(
+                    device="sros-01",
+                    command="show router",
+                    broker="ssh",
+                    device_os="sros",
+                    raw_output=raw_output,
+                    elapsed_ms=15.0,
+                    error=None,
+                )
+            ]
+
+        monkeypatch.setattr("huginn.cli.execute_commands", _fake_execute_commands)
+
+        result = CliRunner().invoke(
+            app,
+            [
+                "execute",
+                "-t",
+                str(testbed_file),
+                "--device",
+                "sros-01",
+                "-c",
+                "show router",
+                "--no-color",
+            ],
+            catch_exceptions=False,
+        )
+
+        assert result.exit_code == 0
+        assert raw_output in result.output
 
 
 # ---------------------------------------------------------------------------

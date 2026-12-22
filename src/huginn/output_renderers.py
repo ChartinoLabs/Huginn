@@ -368,6 +368,9 @@ def render_result(console: Console, data: object) -> None:
     if isinstance(data, Mapping):
         console.print(_mapping_table(data, is_terminal=console.is_terminal))
         return
+    if isinstance(data, str):
+        console.print(data, markup=False)
+        return
     console.print(data)
 
 
@@ -444,7 +447,7 @@ def _phase_summary_row(
     counts = Counter(case.status for case in cases)
     word, style = _STATUS_WORDS.get(phase.status, (phase.status.upper(), "white"))
     row: list[str | Text] = [
-        f"{scenario.identifier} / {phase.identifier}",
+        Text(f"{scenario.identifier} / {phase.identifier}"),
         Text(word, style=style),
         _count_cell(counts[ResultStatus.PASSED.value], "green"),
         _count_cell(counts[ResultStatus.FAILED.value], "bold red"),
@@ -518,9 +521,9 @@ def _build_failures_and_blocked_table(
     return table
 
 
-def _collect_issue_rows(result: RunResult) -> list[tuple[Text, str, str, str]]:
+def _collect_issue_rows(result: RunResult) -> list[tuple[Text, Text, Text, Text]]:
     """Collect individual failure rows and one collapsed row per blocked phase."""
-    rows: list[tuple[Text, str, str, str]] = []
+    rows: list[tuple[Text, Text, Text, Text]] = []
     for scenario in result.scenarios:
         for phase in scenario.phases:
             cases = _iter_phase_cases(phase)
@@ -531,9 +534,9 @@ def _collect_issue_rows(result: RunResult) -> list[tuple[Text, str, str, str]]:
                 rows.append(
                     (
                         Text("BLOCKED", style="bold yellow"),
-                        label,
-                        phase.identifier,
-                        reason,
+                        Text(label),
+                        Text(phase.identifier),
+                        Text(reason),
                     )
                 )
                 continue
@@ -548,9 +551,9 @@ def _collect_issue_rows(result: RunResult) -> list[tuple[Text, str, str, str]]:
                     rows.append(
                         (
                             Text(word, style=style),
-                            case.test_id,
-                            phase.identifier,
-                            _case_issue_detail(case),
+                            Text(case.test_id),
+                            Text(phase.identifier),
+                            Text(_case_issue_detail(case)),
                         )
                     )
     return rows
@@ -702,13 +705,13 @@ def _build_validation_findings_table(
         table.add_row(
             Text("WARNING", style="bold yellow"),
             Text(warning.code, style="yellow"),
-            warning.message,
+            Text(warning.message),
         )
     for error in result.errors:
         table.add_row(
             Text("ERROR", style="bold red"),
             Text(error.code, style="red"),
-            error.message,
+            Text(error.message),
         )
     return table
 
@@ -751,7 +754,7 @@ def _mapping_table(data: Mapping[object, object], *, is_terminal: bool) -> Table
     table.add_column("Field", style="bold")
     table.add_column("Value")
     for key, value in data.items():
-        table.add_row(str(key), str(value))
+        table.add_row(Text(str(key)), Text(str(value)))
     return table
 
 
