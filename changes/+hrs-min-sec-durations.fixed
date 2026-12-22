@@ -1,0 +1,1 @@
+Read durations that abbreviate their units, such as the `0 days 01 hrs 10 min 31 sec` uptime on Cisco SD-WAN controllers. Only the days were counted, so an uptime check missed a reboot within the same day.
