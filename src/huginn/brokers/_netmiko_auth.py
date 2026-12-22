@@ -9,8 +9,9 @@ Key differences from the Scrapli path (``_scrapli_auth.build_auth_kwargs``):
 * Scrapli's ``auth_private_key`` + ``transport_options.asyncssh.client_keys``
   dance is replaced by Netmiko's ``key_file`` / ``pkey`` / ``use_keys`` /
   ``allow_agent``.
-* ``auth_strict_key`` sets both ``ssh_strict`` and ``system_host_keys``.
-* An ``ssh_known_hosts_file`` path supplies Netmiko's alternate host keys.
+* ``auth_strict_key`` controls ``ssh_strict`` and whether host keys are loaded.
+* Under strict checking, an ``ssh_known_hosts_file`` path pins verification to
+  Netmiko's alternate host keys (disabling ``system_host_keys`` by default).
 * ``use_default_keys`` is reinterpreted for Paramiko's key/agent handling.
 * ``transport_options`` is Netmiko-agnostic and is dropped (with a warning
   for ``transport_options.asyncssh`` which has no Netmiko equivalent) rather
@@ -45,16 +46,25 @@ def _translate_host_key_options(options: dict[str, Any]) -> None:
             f"Connection option 'auth_strict_key' must be true or false, got {strict!r}"
         )
 
-    # RejectPolicy needs a source of trusted keys. Paramiko's system lookup
-    # reads the current user's ~/.ssh/known_hosts.
     hosts = options.pop("ssh_known_hosts_file", strict)
     if not isinstance(hosts, (str, bool)):
         raise ConnectionError(
             "Connection option 'ssh_known_hosts_file' must be a path or boolean"
         )
     options.setdefault("ssh_strict", strict)
-    options.setdefault("system_host_keys", hosts if isinstance(hosts, bool) else strict)
+    if not strict:
+        # With strict checking disabled, avoid loading host-key files by
+        # default: Paramiko still raises BadHostKeyException when a loaded
+        # store has a mismatched key, even under AutoAddPolicy.
+        options.setdefault("system_host_keys", False)
+        options.setdefault("alt_host_keys", False)
+        return
+
     if isinstance(hosts, str) and hosts:
+        # Paramiko checks _system_host_keys (~/.ssh/known_hosts) before
+        # _host_keys (alt_key_file). Disable system_host_keys by default so
+        # ~/.ssh/known_hosts cannot override or bypass the pinned file.
+        options.setdefault("system_host_keys", False)
         options.setdefault("alt_host_keys", True)
         if "alt_key_file" not in options:
             path = Path(hosts).expanduser()
@@ -64,6 +74,12 @@ def _translate_host_key_options(options: dict[str, Any]) -> None:
                     "Netmiko cannot load ssh_known_hosts_file '%s': file not found",
                     path,
                 )
+    else:
+        # RejectPolicy needs a source of trusted keys. Paramiko's system
+        # lookup reads the current user's ~/.ssh/known_hosts.
+        options.setdefault(
+            "system_host_keys", hosts if isinstance(hosts, bool) else True
+        )
 
 
 def build_netmiko_device_dict(
