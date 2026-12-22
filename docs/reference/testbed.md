@@ -276,12 +276,12 @@ Setting the same option both directly and inside `options:`, or placing `protoco
 
 Both SSH backends default to `auth_strict_key: true` and reject unknown or changed host keys. Set `ssh_known_hosts_file: true` to use the current user's `~/.ssh/known_hosts` on either backend. Set `auth_strict_key: false` only if you intend to accept unknown hosts.
 
-| Backend            | Where trusted host keys come from                                                                                                                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Scrapli (asyncssh) | With `ssh_known_hosts_file` omitted or `false`, Scrapli loads no file. Set it to `true` to search `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`, or give a path to try first.                                                       |
-| Netmiko (Paramiko) | Huginn sets `ssh_strict` and `system_host_keys` from `auth_strict_key`. By default Paramiko reads `~/.ssh/known_hosts`. A boolean `ssh_known_hosts_file` controls this lookup. A path enables `alt_host_keys` and supplies `alt_key_file`. |
+| Backend            | Where trusted host keys come from                                                                                                                                                                                                                                                                           |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scrapli (asyncssh) | With `ssh_known_hosts_file` omitted or `false`, Scrapli loads no file. Set it to `true` to search `~/.ssh/known_hosts` then `/etc/ssh/ssh_known_hosts`, or give a path to try first.                                                                                                                        |
+| Netmiko (Paramiko) | With `auth_strict_key: true` (the default), Paramiko reads `~/.ssh/known_hosts`, or only `alt_key_file` when `ssh_known_hosts_file` is a path (`system_host_keys: false`). A boolean `ssh_known_hosts_file` controls system lookup. With `auth_strict_key: false`, no host key files are loaded by default. |
 
-On Netmiko, explicit `ssh_strict`, `system_host_keys`, `alt_host_keys` and `alt_key_file` options take precedence individually. Paramiko checks the user's file first. To trust only the specified file, set `system_host_keys: false` and provide `ssh_known_hosts_file` with a path. A rejected key raises a `ConnectionError` identifying the host and the reason.
+On Netmiko, explicit `ssh_strict`, `system_host_keys`, `alt_host_keys` and `alt_key_file` options take precedence individually. To also check `~/.ssh/known_hosts` alongside a pinned `ssh_known_hosts_file` path, set `system_host_keys: true` explicitly (Paramiko checks `~/.ssh/known_hosts` first). A rejected key raises a `ConnectionError` identifying the host and the reason.
 
 ##### SSH Key Authentication
 

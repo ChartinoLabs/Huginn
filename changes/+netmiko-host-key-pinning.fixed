@@ -1,0 +1,1 @@
+Fixed Netmiko host-key verification so setting `ssh_known_hosts_file` to a file path pins verification to that file instead of letting `~/.ssh/known_hosts` take precedence, and `auth_strict_key: false` skips loading host-key files by default.

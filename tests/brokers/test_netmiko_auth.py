@@ -114,11 +114,13 @@ class TestBuildNetmikoDeviceDict:
             _device(PASSWORD_ONLY, {"ssh_transport": "invalid"})
 
     def test_auth_strict_key_translated_to_ssh_strict(self) -> None:
-        """auth_strict_key is translated to ssh_strict for Paramiko."""
+        """auth_strict_key=False disables strict checking and all host-key stores."""
         d = _device(PASSWORD_ONLY, {"auth_strict_key": False})
 
         assert d["ssh_strict"] is False
         assert d["system_host_keys"] is False
+        assert d["alt_host_keys"] is False
+        assert "alt_key_file" not in d
         assert "auth_strict_key" not in d
 
     @pytest.mark.parametrize("options", [{}, {"auth_strict_key": True}])
@@ -128,6 +130,8 @@ class TestBuildNetmikoDeviceDict:
 
         assert d["ssh_strict"] is True
         assert d["system_host_keys"] is True
+        assert "alt_host_keys" not in d
+        assert "alt_key_file" not in d
         assert "auth_strict_key" not in d
 
     def test_netmiko_host_key_options_win(self) -> None:
@@ -150,6 +154,22 @@ class TestBuildNetmikoDeviceDict:
         assert "ssh_known_hosts_file" not in d
         assert options["ssh_known_hosts_file"] == "lab_hosts"
 
+    def test_explicit_system_host_keys_true_wins_with_pinned_file(
+        self, tmp_path: Path
+    ) -> None:
+        """Explicit system_host_keys=True is kept alongside a pinned file."""
+        hosts = tmp_path / "known_hosts"
+        hosts.touch()
+        d = _device(
+            PASSWORD_ONLY,
+            {"ssh_known_hosts_file": str(hosts), "system_host_keys": True},
+        )
+
+        assert d["ssh_strict"] is True
+        assert d["system_host_keys"] is True
+        assert d["alt_host_keys"] is True
+        assert d["alt_key_file"] == str(hosts)
+
     def test_invalid_auth_strict_key_raises(self) -> None:
         """Non-boolean auth_strict_key is rejected."""
         with pytest.raises(ConnectionError, match="auth_strict_key"):
@@ -171,7 +191,7 @@ class TestBuildNetmikoDeviceDict:
         assert d["banner_timeout"] == 15
 
     def test_ssh_known_hosts_file_translated(self, tmp_path: Path) -> None:
-        """Netmiko reads a user-specified known_hosts file."""
+        """A pinned known_hosts file uses alt_host_keys and disables system lookup."""
         hosts = tmp_path / "known_hosts"
         hosts.touch()
         d = _device(
@@ -181,8 +201,43 @@ class TestBuildNetmikoDeviceDict:
 
         assert "ssh_config_file" not in d
         assert "ssh_known_hosts_file" not in d
+        assert d["ssh_strict"] is True
+        assert d["system_host_keys"] is False
         assert d["alt_host_keys"] is True
         assert d["alt_key_file"] == str(hosts)
+
+    def test_auth_strict_key_false_ignores_known_hosts_file(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """auth_strict_key=False disables both host-key stores even with a file set."""
+        monkeypatch.setattr(logging.getLogger("huginn"), "propagate", True)
+        hosts = tmp_path / "missing_known_hosts"
+        d = _device(
+            PASSWORD_ONLY,
+            {"auth_strict_key": False, "ssh_known_hosts_file": str(hosts)},
+        )
+
+        assert d["ssh_strict"] is False
+        assert d["system_host_keys"] is False
+        assert d["alt_host_keys"] is False
+        assert "alt_key_file" not in d
+        assert "ssh_known_hosts_file" not in d
+        assert caplog.text == ""
+
+    def test_auth_strict_key_false_with_boolean_known_hosts(self) -> None:
+        """auth_strict_key=False keeps host-key stores disabled even with True."""
+        d = _device(
+            PASSWORD_ONLY,
+            {"auth_strict_key": False, "ssh_known_hosts_file": True},
+        )
+
+        assert d["ssh_strict"] is False
+        assert d["system_host_keys"] is False
+        assert d["alt_host_keys"] is False
+        assert "ssh_known_hosts_file" not in d
 
     @pytest.mark.parametrize("lookup", [True, False])
     def test_known_hosts_default_lookup(self, lookup: bool) -> None:
@@ -191,6 +246,17 @@ class TestBuildNetmikoDeviceDict:
 
         assert d["ssh_strict"] is True
         assert d["system_host_keys"] is lookup
+        assert "alt_host_keys" not in d
+        assert "alt_key_file" not in d
+        assert "ssh_known_hosts_file" not in d
+
+    def test_empty_known_hosts_file_uses_system_host_keys(self) -> None:
+        """An empty ssh_known_hosts_file string under strict mode uses system lookup."""
+        d = _device(PASSWORD_ONLY, {"ssh_known_hosts_file": ""})
+
+        assert d["ssh_strict"] is True
+        assert d["system_host_keys"] is True
+        assert "alt_host_keys" not in d
         assert "alt_key_file" not in d
         assert "ssh_known_hosts_file" not in d
 
@@ -211,6 +277,8 @@ class TestBuildNetmikoDeviceDict:
         d = _device(PASSWORD_ONLY, {"ssh_known_hosts_file": str(path)})
 
         assert d["ssh_strict"] is True
+        assert d["system_host_keys"] is False
+        assert d["alt_host_keys"] is True
         assert str(path) in caplog.text
 
     def test_scrapli_timeouts_are_translated(self) -> None:
