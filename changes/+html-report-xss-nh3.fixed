@@ -1,0 +1,1 @@
+Sanitized rendered Markdown in HTML test-case detail reports with `nh3` to prevent stored XSS from untrusted metadata content.
