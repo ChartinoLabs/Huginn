@@ -427,6 +427,9 @@ class Output:
             prefix.append_text(renderable)
             target.print(prefix)
             return
+        if isinstance(renderable, str):
+            target.print(renderable, markup=False, highlight=False)
+            return
         target.print(renderable)
 
     def progress(

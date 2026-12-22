@@ -492,3 +492,152 @@ def test_output_result_renders_blocked_run_as_non_passing(
     ).plain
     assert "BLOCKED" in tally
     assert "Run aborted by hook 'testbed-lock': Stop" in tally
+
+
+@pytest.mark.parametrize("force_terminal", [True, False], ids=["tty", "non-tty"])
+def test_output_result_run_summary_preserves_bracketed_markup(
+    tmp_path: Path, force_terminal: bool
+) -> None:
+    """Run summary and failure/blocked tables render bracketed text verbatim."""
+    failure_msg = "[/configure router] [red]Interface [/0/1] down"
+    blocked_msg = "[/configure router] [bold]Blocked [/0/1]"
+    failed_case = ExecutedTestCase(
+        scenario="sc[/1]",
+        phase="val[/0/1]",
+        group="g1",
+        test_id="t-[/0/1]",
+        title="Interface check",
+        status=ResultStatus.FAILED.value,
+        checks=[CheckResult(status=ResultStatus.FAILED.value, message=failure_msg)],
+        elapsed_seconds=0.2,
+    )
+    blocked_case = ExecutedTestCase(
+        scenario="sc[/1]",
+        phase="post[red]",
+        group="g2",
+        test_id="t-block-[/0/2]",
+        title="Post check",
+        status=ResultStatus.BLOCKED.value,
+        error=blocked_msg,
+    )
+    run_result = RunResult(
+        summary=RunSummary(
+            status=ResultStatus.FAILED.value,
+            total=2,
+            passed=0,
+            failed=1,
+            errored=0,
+            not_applicable=0,
+            skipped=0,
+            blocked=1,
+        ),
+        scenarios=[
+            ExecutedScenario(
+                identifier="sc[/1]",
+                status=ResultStatus.FAILED.value,
+                phases=[
+                    ExecutedPhase(
+                        identifier="val[/0/1]",
+                        status=ResultStatus.FAILED.value,
+                        test_case_groups=[
+                            ExecutedTestCaseGroup(
+                                identifier="g1",
+                                status=ResultStatus.FAILED.value,
+                                test_cases=[failed_case],
+                            )
+                        ],
+                        elapsed_seconds=0.2,
+                    ),
+                    ExecutedPhase(
+                        identifier="post[red]",
+                        status=ResultStatus.BLOCKED.value,
+                        test_case_groups=[
+                            ExecutedTestCaseGroup(
+                                identifier="g2",
+                                status=ResultStatus.BLOCKED.value,
+                                test_cases=[blocked_case],
+                            )
+                        ],
+                        elapsed_seconds=0.0,
+                    ),
+                ],
+            )
+        ],
+        elapsed_seconds=0.2,
+    )
+
+    output = Output(
+        log_file=tmp_path / "huginn.log",
+        force_terminal=force_terminal,
+        no_color=True,
+    )
+    output.console.width = 240
+    with output.console.capture() as capture:
+        output.result(RunResultSummary(result=run_result))
+
+    rendered = capture.get()
+    assert "sc[/1] / val[/0/1]" in rendered
+    assert "sc[/1] / post[red]" in rendered
+    assert "t-[/0/1]" in rendered
+    assert "post[red] (1 test)" in rendered
+    assert failure_msg in rendered
+    assert blocked_msg in rendered
+
+
+@pytest.mark.parametrize("force_terminal", [True, False], ids=["tty", "non-tty"])
+def test_output_result_validation_preserves_bracketed_markup(
+    tmp_path: Path, force_terminal: bool
+) -> None:
+    """Validation findings render bracketed warnings and errors verbatim."""
+    warning_msg = "[/configure router] [bold]Interface [/0/1] warning"
+    error_msg = "[/configure router] [red]Interface [/0/1] error"
+    validation = ValidationResult(
+        valid=False,
+        scenario_order=["s1"],
+        phase_order=["s1.p1"],
+        required_brokers=["ssh"],
+        test_cases=[],
+        warnings=[ValidationIssue(code="warn[/0]", message=warning_msg)],
+        errors=[ValidationIssue(code="err[red]", message=error_msg)],
+    )
+
+    output = Output(
+        log_file=tmp_path / "huginn.log",
+        force_terminal=force_terminal,
+        no_color=True,
+    )
+    output.console.width = 240
+    with output.console.capture() as capture:
+        output.result(ValidationResultSummary(result=validation))
+
+    rendered = capture.get()
+    assert "warn[/0]" in rendered
+    assert "err[red]" in rendered
+    assert warning_msg in rendered
+    assert error_msg in rendered
+
+
+def test_output_result_mapping_and_raw_string_preserve_bracketed_markup(
+    tmp_path: Path,
+) -> None:
+    """Mappings, raw string results, and string renderables disable markup parsing."""
+    mapping_value = "[/configure router] [red]Interface [/0/1] down"
+    raw_result = "[/configure router] [red]Raw [/0/2] output"
+    renderable_str = "[/configure router] [bold]Interface [/0/3] status"
+    output = Output(
+        log_file=tmp_path / "huginn.log",
+        force_terminal=True,
+        no_color=True,
+    )
+    output.console.width = 240
+
+    with output.console.capture() as capture:
+        output.result({"[/key]": mapping_value})
+        output.result(raw_result)
+        output.print_renderable(renderable_str)
+
+    rendered = capture.get()
+    assert "[/key]" in rendered
+    assert mapping_value in rendered
+    assert raw_result in rendered
+    assert renderable_str in rendered

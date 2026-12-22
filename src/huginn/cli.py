@@ -1749,7 +1749,7 @@ def _render_execute_results(
 
         body = result.raw_output or ""
         if body:
-            console.print(body, highlight=False)
+            console.print(body, highlight=False, markup=False)
         elif result.error is None:
             console.print(Text("(no output)", style="dim italic"))
 
