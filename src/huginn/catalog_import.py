@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from importlib.util import find_spec
 from pathlib import Path
@@ -28,15 +28,15 @@ from huginn.enums import MatchLevel, TargetMode
 from huginn.loaders import ConfigurationError, load_test_plan
 from huginn.models import Testbed, TestCaseDefinition, TestPlan
 from huginn.plan_writer import (
+    GroupUpdate,
     PlanWriteError,
     add_group_to_phases,
+    apply_group_updates,
     cases_file_path,
-    extend_group,
-    extend_test_case_target,
+    extend_test_case_targets,
     find_group_file,
-    find_scenarios_file,
+    find_scenarios_files,
     groups_file_path,
-    write_group,
     write_test_cases,
 )
 
@@ -845,13 +845,15 @@ def _partition_selected(
     selection: _Selection, test_plan: TestPlan, options: ImportOptions
 ) -> tuple[list[str], list[TargetUpdate], list[str]]:
     """Split selected jobs into new jobs, target updates and skipped jobs."""
-    existing_by_job = {tc.job: tc for tc in test_plan.test_cases.values()}
+    existing_by_job: dict[str, list[TestCaseDefinition]] = {}
+    for tc in test_plan.test_cases.values():
+        existing_by_job.setdefault(tc.job, []).append(tc)
     new_jobs: list[str] = []
     updates: list[TargetUpdate] = []
     skipped: list[str] = []
     for job in sorted(selection.os_by_job):
         existing = existing_by_job.get(job)
-        if existing is None:
+        if not existing:
             new_jobs.append(job)
         elif update := _target_update(existing, job, selection, options):
             updates.append(update)
@@ -861,30 +863,46 @@ def _partition_selected(
 
 
 def _target_update(
-    existing: TestCaseDefinition,
+    existing: Sequence[TestCaseDefinition],
     job: str,
     selection: _Selection,
     options: ImportOptions,
 ) -> TargetUpdate | None:
-    """Return the targets to add to an existing test case, if any."""
-    target = existing.target
-    if target is None:
-        # No target means every device, which already covers the selection.
-        return None
+    """Return the targets to add to an existing test case, if any.
+
+    When multiple test cases share ``job``, their targets are combined to check
+    whether the selection is already covered. Missing targets emit a
+    ``TargetUpdate`` only when a single existing test case unambiguously owns
+    the job with a matching list selector; otherwise the job is skipped rather
+    than mutating an arbitrary test case.
+    """
     field_name = "os" if options.target_mode is TargetMode.OS else "devices"
-    current = target.os if options.target_mode is TargetMode.OS else target.devices
-    if current is None:
-        # The test case targets by another selector; leave it to its author.
-        return None
+    covered: set[str] = set()
+    matching: list[TestCaseDefinition] = []
+    for tc in existing:
+        if tc.target is None:
+            # No target means every device, which already covers the selection.
+            return None
+        current = (
+            tc.target.os if options.target_mode is TargetMode.OS else tc.target.devices
+        )
+        if current is not None:
+            matching.append(tc)
+            covered.update(current)
+
     added = [
         value
         for value in selection.targets(job, options.target_mode)
-        if value not in current
+        if value not in covered
     ]
     if not added:
         return None
+    if len(existing) != 1 or len(matching) != 1:
+        # Either the test case targets by another selector, or multiple test
+        # cases share the job with no single unambiguous owner to mutate.
+        return None
     return TargetUpdate(
-        test_id=existing.test_id, job=job, field=field_name, added=tuple(added)
+        test_id=matching[0].test_id, job=job, field=field_name, added=tuple(added)
     )
 
 
@@ -951,8 +969,8 @@ def check_import_plan(plan_path: Path, import_plan: ImportPlan) -> None:
 
     Raises:
         CatalogImportError: If the test plan is not a directory, the parent
-            group is not defined under ``groups/``, or a phase is named and
-            the plan has no scenarios file.
+            group is not defined in the plan, or a phase is named and the
+            plan has no scenarios mapping.
     """
     try:
         validate_safe_identifier(import_plan.group_id, kind="group_id")
@@ -962,17 +980,16 @@ def check_import_plan(plan_path: Path, import_plan: ImportPlan) -> None:
         raise CatalogImportError(
             f"Test plan must be a directory to import into: {plan_path}"
         )
-    parent = import_plan.parent_group
-    if parent and find_group_file(plan_path, parent) is None:
-        raise CatalogImportError(
-            f"Parent group '{parent}' not found in any groups file under "
-            f"{plan_path / 'groups'}"
-        )
-    if import_plan.phases:
-        try:
-            find_scenarios_file(plan_path)
-        except PlanWriteError as exc:
-            raise CatalogImportError(str(exc)) from exc
+    try:
+        parent = import_plan.parent_group
+        if parent and find_group_file(plan_path, parent) is None:
+            raise CatalogImportError(
+                f"Parent group '{parent}' not found in test plan {plan_path}"
+            )
+        if import_plan.phases and not find_scenarios_files(plan_path):
+            raise CatalogImportError("No scenarios mapping found in test plan")
+    except PlanWriteError as exc:
+        raise CatalogImportError(str(exc)) from exc
 
 
 def apply_import_plan(
@@ -1002,14 +1019,20 @@ def apply_import_plan(
     check_import_plan(plan_path, import_plan)
     try:
         _write_new_test_cases(plan_path, import_plan)
-        for update in import_plan.target_updates:
-            if not extend_test_case_target(
-                plan_path, update.test_id, update.field, update.added
-            ):
-                raise CatalogImportError(
-                    f"Test case '{update.test_id}' has no target.{update.field} "
-                    "list to extend"
-                )
+        if import_plan.target_updates:
+            applied = extend_test_case_targets(
+                plan_path,
+                [
+                    (update.test_id, update.field, update.added)
+                    for update in import_plan.target_updates
+                ],
+            )
+            for update in import_plan.target_updates:
+                if update.test_id not in applied:
+                    raise CatalogImportError(
+                        f"Test case '{update.test_id}' has no target.{update.field} "
+                        "list to extend"
+                    )
     except PlanWriteError as exc:
         raise CatalogImportError(str(exc)) from exc
     if verify:
@@ -1087,22 +1110,39 @@ def _write_new_test_cases(plan_path: Path, import_plan: ImportPlan) -> None:
     if not import_plan.new_test_cases:
         return
     group_id = import_plan.group_id
-    write_test_cases(
-        cases_file_path(plan_path, group_id),
-        {tc.test_id: tc.entry for tc in import_plan.new_test_cases},
-    )
 
     children: dict[str, tuple[str, list[str]]] = {}
     for tc in import_plan.new_test_cases:
         children.setdefault(tc.group_id, (tc.group_name, []))[1].append(tc.test_id)
-    groups_path = groups_file_path(plan_path, group_id)
-    for child_id, (name, test_ids) in children.items():
-        if not extend_group(plan_path, child_id, tests=test_ids):
-            write_group(groups_path, child_id, {"name": name, "tests": test_ids})
-    if not extend_group(plan_path, group_id, groups=list(children)):
-        write_group(groups_path, group_id, {"groups": list(children)})
 
+    group_updates = [
+        GroupUpdate(
+            group_id=child_id,
+            tests=tuple(test_ids),
+            create_entry={"name": name, "tests": test_ids},
+        )
+        for child_id, (name, test_ids) in children.items()
+    ]
+    group_updates.append(
+        GroupUpdate(
+            group_id=group_id,
+            groups=tuple(children),
+            create_entry={"groups": list(children)},
+        )
+    )
     if import_plan.parent_group:
-        extend_group(plan_path, import_plan.parent_group, groups=[group_id])
+        group_updates.append(
+            GroupUpdate(group_id=import_plan.parent_group, groups=(group_id,))
+        )
+
+    apply_group_updates(
+        plan_path,
+        group_updates,
+        default_path=groups_file_path(plan_path, group_id),
+    )
+    write_test_cases(
+        cases_file_path(plan_path, group_id),
+        {tc.test_id: tc.entry for tc in import_plan.new_test_cases},
+    )
     if import_plan.phases:
         add_group_to_phases(plan_path, group_id, import_plan.phases)
