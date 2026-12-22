@@ -15,6 +15,7 @@ from huginn import (
 from huginn.models import Device, MetadataSection
 from huginn.parameters import ParameterStoreError
 from huginn.results import ResultCollector
+from huginn.testcase import _DEFAULT_GATHER_STATE_NA_REASON, _gather_state_na_reason
 
 
 @dataclass
@@ -636,3 +637,150 @@ async def test_gather_state_na_reuses_parameters_loaded_for_support() -> None:
     assert test_case.compared_targets == ["leaf-01"]
     assert [s for s, _ in _statuses(results)].count("lost_applicability") == 1
     assert results.not_applicable_devices == {"leaf-03": "feature not enabled"}
+
+
+class _PrefixCollisionLearningTest(LearningTestCase[dict[str, object]]):
+    """Emits NOT_APPLICABLE only for ``explicit_na`` and drops ``silent_empty``."""
+
+    def __init__(
+        self,
+        *,
+        explicit_na: dict[str, str],
+        silent_empty: set[str],
+    ) -> None:
+        self.explicit_na = explicit_na
+        self.silent_empty = silent_empty
+
+    async def gather_state(self, context: Context) -> dict[str, object]:
+        devices: dict[str, object] = {}
+        for device in context.targets:
+            if device.name in self.explicit_na:
+                context.results.add_result(
+                    ResultStatus.NOT_APPLICABLE,
+                    f"{device.name}: {self.explicit_na[device.name]}",
+                )
+                continue
+            if device.name in self.silent_empty:
+                continue
+            devices[device.name] = {"value": "up"}
+        return {"devices": devices}
+
+    async def compare_state(
+        self,
+        *,
+        expected: dict[str, object],
+        current: dict[str, object],
+        context: Context,
+    ) -> None:
+        return None
+
+
+class _FailOnNewPrefixCollisionTest(_PrefixCollisionLearningTest):
+    supports_fail_on_new = True
+
+
+@pytest.mark.parametrize(
+    ("device_name", "messages", "expected"),
+    [
+        ("r1", ["r10: BGP not configured"], None),
+        ("r1", ["r1-oob: BGP not configured"], None),
+        ("r1", ["r1_backup: BGP not configured"], None),
+        ("r1", ["r1: BGP not configured"], "BGP not configured"),
+        ("r1", ["r1:BGP not configured"], "BGP not configured"),
+        ("r1", ["r1 has no BGP"], "has no BGP"),
+        ("r1", ["r1"], ""),
+        (
+            "r1",
+            ["r10: BGP not configured", "r1: OSPF not configured"],
+            "OSPF not configured",
+        ),
+        ("leaf-1", ["leaf-10: BGP not configured"], None),
+    ],
+)
+def test_gather_state_na_reason_requires_delimiter_boundary(
+    device_name: str,
+    messages: list[str],
+    expected: str | None,
+) -> None:
+    """Device N/A reason lookup does not match longer device name prefixes."""
+    context, results = _collector_context(ExecutionMode.TESTING, [device_name])
+    for message in messages:
+        results.add_result(ResultStatus.NOT_APPLICABLE, message)
+
+    assert _gather_state_na_reason(cast(Context, context), device_name) == expected
+
+
+@pytest.mark.asyncio
+async def test_gather_state_na_prefix_collision_does_not_leak_reason() -> None:
+    """A device without data does not inherit a similarly prefixed device's reason."""
+    test_case = _PrefixCollisionLearningTest(
+        explicit_na={"leaf-10": "BGP not configured"},
+        silent_empty={"leaf-1"},
+    )
+    context, results = _collector_context(
+        ExecutionMode.LEARNING,
+        ["leaf-1", "leaf-10"],
+    )
+
+    await test_case.test(cast(Context, context))
+
+    assert results.not_applicable_devices == {
+        "leaf-10": "BGP not configured",
+        "leaf-1": _DEFAULT_GATHER_STATE_NA_REASON,
+    }
+
+
+@pytest.mark.asyncio
+async def test_gather_state_na_prefix_collision_lost_applicability_message() -> None:
+    """LOST_APPLICABILITY for leaf-1 is not corrupted by leaf-10's N/A check."""
+    test_case = _PrefixCollisionLearningTest(
+        explicit_na={"leaf-10": "BGP not configured"},
+        silent_empty={"leaf-1"},
+    )
+    context, results = _collector_context(
+        ExecutionMode.TESTING,
+        ["leaf-1", "leaf-10"],
+        learned={"leaf-1": {"value": "up"}},
+    )
+
+    await test_case.test(cast(Context, context))
+
+    assert _statuses(results) == [
+        ("not_applicable", "leaf-10: BGP not configured"),
+        (
+            "lost_applicability",
+            f"leaf-1: {_DEFAULT_GATHER_STATE_NA_REASON}, but it was supported when "
+            "parameters were learned",
+        ),
+    ]
+    assert results.not_applicable_devices == {"leaf-10": "BGP not configured"}
+
+
+@pytest.mark.asyncio
+async def test_gather_state_na_prefix_collision_keeps_empty_baseline_na_check() -> None:
+    """leaf-10's N/A check does not suppress leaf-1's empty-baseline N/A check."""
+    test_case = _FailOnNewPrefixCollisionTest(
+        explicit_na={"leaf-10": "BGP not configured"},
+        silent_empty={"leaf-1"},
+    )
+    results = ResultCollector()
+    parameters = _CountingParameters(
+        loaded_payload={"devices": {}, "devices_without_data": ["leaf-1"]}
+    )
+    context = _FakeContext(
+        mode=ExecutionMode.TESTING,
+        targets=[_FakeDevice(name="leaf-1"), _FakeDevice(name="leaf-10")],
+        parameters=parameters,
+        results=cast(_FakeResults, results),
+    )
+
+    await test_case.test(cast(Context, context))
+
+    assert _statuses(results) == [
+        ("not_applicable", "leaf-10: BGP not configured"),
+        ("not_applicable", f"leaf-1: {_DEFAULT_GATHER_STATE_NA_REASON}"),
+    ]
+    assert results.not_applicable_devices == {
+        "leaf-10": "BGP not configured",
+        "leaf-1": _DEFAULT_GATHER_STATE_NA_REASON,
+    }

@@ -27,13 +27,17 @@ def _gather_state_na_reason(context: Context, device_name: str) -> str | None:
     """Return the reason the job gave when it marked a device N/A.
 
     Uses the text after the device name in the first NOT_APPLICABLE check
-    that starts with it, or None when there is none.
+    whose message equals the device name or follows it with ':' or ' ',
+    or None when there is none.
     """
     for check in context.results.checks:
-        if check.status == ResultStatus.NOT_APPLICABLE.value and (
-            check.message.startswith(device_name)
-        ):
-            return check.message[len(device_name) :].lstrip(": ")
+        if check.status != ResultStatus.NOT_APPLICABLE.value:
+            continue
+        if not check.message.startswith(device_name):
+            continue
+        rest = check.message[len(device_name) :]
+        if not rest or rest[0] in (":", " "):
+            return rest.lstrip(": ")
     return None
 
 
