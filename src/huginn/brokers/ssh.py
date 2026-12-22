@@ -13,6 +13,7 @@ jobs do not need to know which transport is in use.
 
 import asyncio
 import logging
+import re
 import sys
 import time
 import uuid
@@ -92,6 +93,26 @@ try:
 except ImportError:
     ConnectHandler = None  # type: ignore[assignment]
     _NETMIKO_AVAILABLE = False
+
+
+def _netmiko_expect_pattern(expect: str) -> str | None:
+    """Convert a Scrapli-style interactive expect string to a Netmiko regex.
+
+    Matches Scrapli's ``_get_prompt_pattern`` semantics:
+
+    * Empty string ``""`` returns ``None`` so Netmiko waits for the normal
+      device prompt instead of matching immediately at index 0.
+    * Strings anchored with both ``^`` and ``$`` are treated as regular
+      expressions and returned unchanged.
+    * All other strings are escaped with ``re.escape`` so literal prompts
+      containing regex metacharacters (e.g. ``[confirm]``, ``[]?``) match
+      literally.
+    """
+    if not expect:
+        return None
+    if expect.startswith("^") and expect.endswith("$"):
+        return expect
+    return re.escape(expect)
 
 
 class SSHBroker:
@@ -638,27 +659,45 @@ class SSHBroker:
     ) -> CommandResult:
         """Emulate Scrapli's send_interactive with Netmiko.
 
-        Each ``(input, expect)`` tuple is sent as a ``send_command`` with
-        ``expect_string``. ``hidden`` (third element, for passwords) is ignored
-        because Netmiko does not have a direct equivalent — output is still
-        captured.
+        Each ``(input, expect)`` or ``(input, expect, hidden)`` tuple is sent
+        via ``send_command`` with ``expect_string`` translated as follows:
+
+        * An empty ``expect`` (``""``) passes ``expect_string=None`` so Netmiko
+          waits for the normal device prompt instead of matching at index 0.
+        * Prompts anchored with both ``^`` and ``$`` are treated as regex
+          patterns and passed verbatim; all other prompts are escaped with
+          ``re.escape`` so literal characters like ``[confirm]`` or ``[]?`` do
+          not act as regex syntax.
+        * When ``hidden`` is ``True`` (e.g., passwords that the device does not
+          echo), ``cmd_verify=False`` is set unless the caller explicitly
+          provided ``cmd_verify``.
+        * Scrapli's ``timeout_ops`` kwarg is translated to Netmiko's
+          ``read_timeout`` and removed from forwarded kwargs.
         """
         driver = self._connections[handle.device_name]
+        netmiko_kwargs = dict(kwargs)
+        if "timeout_ops" in netmiko_kwargs:
+            netmiko_kwargs.setdefault("read_timeout", netmiko_kwargs.pop("timeout_ops"))
+
         start_time = time.monotonic()
         combined = ""
         try:
             for event in interact_events:
                 if len(event) == 2:
                     cmd, expect = event  # type: ignore[misc]
+                    hidden = False
                 else:
-                    cmd, expect, _hidden = event  # type: ignore[misc]
+                    cmd, expect, hidden = event  # type: ignore[misc]
+                step_kwargs = dict(netmiko_kwargs)
+                if hidden:
+                    step_kwargs.setdefault("cmd_verify", False)
                 chunk = await asyncio.to_thread(
                     driver.send_command,
                     cmd,
-                    expect_string=expect,
+                    expect_string=_netmiko_expect_pattern(expect),
                     strip_prompt=False,
                     strip_command=False,
-                    **kwargs,
+                    **step_kwargs,
                 )
                 combined += chunk
         except Exception as e:

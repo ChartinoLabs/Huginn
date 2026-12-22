@@ -1,6 +1,7 @@
 """Tests for SSHBroker's Netmiko backend (ssh_transport: netmiko)."""
 
 import logging
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -687,26 +688,227 @@ class TestNetmikoSendInteractive:
             assert result.output == "output1output2"
 
     @pytest.mark.asyncio
-    async def test_send_interactive_with_hidden_flag(
+    async def test_send_interactive_with_hidden_flag_disables_cmd_verify(
         self,
         broker: SSHBroker,
         connection_config: ConnectionConfig,
         connection_handle: ConnectionHandle,
     ) -> None:
-        """Hidden flag (password) is accepted and ignored gracefully."""
+        """Hidden input sets cmd_verify=False without leaking to later steps."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.side_effect = ["Password:", "Router#", "12:00"]
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            result = await broker.send_interactive(
+                connection_handle,
+                [
+                    ("enable", "Password:", False),
+                    ("s3cr3t", "#", True),
+                    ("show clock", "#", False),
+                ],
+            )
+
+            assert result.output == "Password:Router#12:00"
+            calls = mock_conn.send_command.call_args_list
+            assert len(calls) == 3
+            assert "cmd_verify" not in calls[0].kwargs
+            assert calls[1].kwargs["cmd_verify"] is False
+            assert "cmd_verify" not in calls[2].kwargs
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_hidden_respects_explicit_cmd_verify(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Caller-supplied cmd_verify is preserved even when hidden=True."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "Router#"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.send_interactive(
+                connection_handle,
+                [("s3cr3t", "#", True)],
+                cmd_verify=True,
+            )
+
+            assert mock_conn.send_command.call_args.kwargs["cmd_verify"] is True
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_two_tuple_does_not_force_cmd_verify(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """2-tuple events do not force cmd_verify=False."""
         with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
             mock_conn = MagicMock()
             mock_conn.send_command.return_value = "ok"
             mock_connect.return_value = mock_conn
 
             await broker.connect(connection_config)
-            result = await broker.send_interactive(
+            await broker.send_interactive(
                 connection_handle,
-                [("enable", "Password:", True)],
+                [("copy run start", "Destination filename")],
             )
 
-            assert mock_conn.send_command.called
-            assert result.output == "ok"
+            assert "cmd_verify" not in mock_conn.send_command.call_args.kwargs
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("prompt", "non_matching"),
+        [
+            ("Source filename []?", "Source filename ?"),
+            ("[confirm]", "c"),
+            ("Continue? [y/n]", "Continue? y"),
+        ],
+    )
+    async def test_send_interactive_escapes_literal_prompt_metacharacters(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+        prompt: str,
+        non_matching: str,
+    ) -> None:
+        """Literal prompts with regex metacharacters are escaped with re.escape."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = prompt
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.send_interactive(
+                connection_handle,
+                [("reload", prompt)],
+            )
+
+            expect_string = mock_conn.send_command.call_args.kwargs["expect_string"]
+            assert expect_string == re.escape(prompt)
+            compiled = re.compile(expect_string)
+            assert compiled.search(prompt) is not None
+            assert compiled.search(non_matching) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("pattern", ["^Router#$", "^.*confirm.*$"])
+    async def test_send_interactive_passes_anchored_regex_verbatim(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+        pattern: str,
+    ) -> None:
+        """Prompts anchored with ^ and $ are passed unescaped as regexes."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "ok"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.send_interactive(
+                connection_handle,
+                [("reload", pattern)],
+            )
+
+            assert mock_conn.send_command.call_args.kwargs["expect_string"] == pattern
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_empty_expect_uses_none(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Empty expect string passes expect_string=None to wait for device prompt."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "done\nRouter#"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.send_interactive(
+                connection_handle,
+                [("y", "")],
+            )
+
+            assert mock_conn.send_command.call_args.kwargs["expect_string"] is None
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_translates_timeout_ops(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """timeout_ops is mapped to read_timeout and not forwarded to Netmiko."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "ok"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.send_interactive(
+                connection_handle,
+                [("copy tftp flash", "Address")],
+                timeout_ops=45,
+            )
+
+            call_kwargs = mock_conn.send_command.call_args.kwargs
+            assert call_kwargs["read_timeout"] == 45
+            assert "timeout_ops" not in call_kwargs
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_preserves_explicit_read_timeout(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Explicit read_timeout wins over timeout_ops while stripping timeout_ops."""
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.return_value = "ok"
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            await broker.send_interactive(
+                connection_handle,
+                [("copy tftp flash", "Address")],
+                timeout_ops=45,
+                read_timeout=60,
+            )
+
+            call_kwargs = mock_conn.send_command.call_args.kwargs
+            assert call_kwargs["read_timeout"] == 60
+            assert "timeout_ops" not in call_kwargs
+
+    @pytest.mark.asyncio
+    async def test_send_interactive_timeout_maps_to_timeout_error(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Netmiko ReadTimeout raises TimeoutError."""
+        from netmiko.exceptions import ReadTimeout
+
+        with patch("huginn.brokers.ssh.ConnectHandler") as mock_connect:
+            mock_conn = MagicMock()
+            mock_conn.send_command.side_effect = ReadTimeout("timed out")
+            mock_connect.return_value = mock_conn
+
+            await broker.connect(connection_config)
+            with pytest.raises(TimeoutError):
+                await broker.send_interactive(
+                    connection_handle,
+                    [("reload", "[confirm]")],
+                )
 
     @pytest.mark.asyncio
     async def test_send_interactive_not_connected(
