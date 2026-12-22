@@ -1,11 +1,14 @@
 """Tests for NETCONFBroker implementation."""
 
+import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from scrapli.exceptions import (
     ScrapliAuthenticationFailed,
     ScrapliConnectionError,
+    ScrapliConnectionNotOpened,
     ScrapliTimeout,
 )
 from scrapli_netconf import AsyncNetconfDriver
@@ -232,6 +235,70 @@ class TestConnect:
 
             assert "timed out" in str(exc_info.value)
 
+    @pytest.mark.asyncio
+    async def test_connect_failed_open_force_closes_transport_and_channel(
+        self, broker: NETCONFBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Failed driver.open() closes partially opened transport and channel."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.transport = MagicMock()
+            mock_driver.channel = MagicMock()
+            mock_driver.open.side_effect = ScrapliConnectionError("hello failed")
+            mock_driver_class.return_value = mock_driver
+
+            with pytest.raises(ConnectionError):
+                await broker.connect(connection_config)
+
+            mock_driver.transport.close.assert_called_once()
+            mock_driver.channel.close.assert_called_once()
+            assert connection_config.device_name not in broker._connections
+
+    @pytest.mark.asyncio
+    async def test_connect_cancelled_open_force_closes_and_reraises(
+        self, broker: NETCONFBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """CancelledError during open() closes transport/channel and propagates."""
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.transport = MagicMock()
+            mock_driver.channel = MagicMock()
+            mock_driver.open.side_effect = asyncio.CancelledError()
+            mock_driver_class.return_value = mock_driver
+
+            with pytest.raises(asyncio.CancelledError):
+                await broker.connect(connection_config)
+
+            mock_driver.transport.close.assert_called_once()
+            mock_driver.channel.close.assert_called_once()
+            assert connection_config.device_name not in broker._connections
+
+    @pytest.mark.asyncio
+    async def test_connect_repeat_closes_previous_driver(
+        self, broker: NETCONFBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Calling connect() twice for the same device closes the prior driver."""
+        first_driver = AsyncMock()
+        first_driver.server_capabilities = []
+        first_driver.transport = MagicMock()
+        first_driver.channel = MagicMock()
+        second_driver = AsyncMock()
+        second_driver.server_capabilities = []
+        second_driver.transport = MagicMock()
+        second_driver.channel = MagicMock()
+
+        with patch(
+            "huginn.brokers.netconf.AsyncNetconfDriver",
+            side_effect=[first_driver, second_driver],
+        ):
+            await broker.connect(connection_config)
+            await broker.connect(connection_config)
+
+        first_driver.close.assert_awaited_once()
+        first_driver.transport.close.assert_called_once()
+        first_driver.channel.close.assert_called_once()
+        assert broker._connections[connection_config.device_name] is second_driver
+
 
 class TestDisconnect:
     """Tests for disconnect method."""
@@ -261,6 +328,47 @@ class TestDisconnect:
         """Test disconnect with invalid handle."""
         with pytest.raises(InvalidHandleError):
             await broker.disconnect(connection_handle)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ScrapliConnectionNotOpened("not open"),
+            ScrapliConnectionError("connection lost"),
+            ScrapliTimeout("close timed out"),
+            BrokenPipeError("closed"),
+        ],
+    )
+    async def test_disconnect_tolerates_close_errors_and_force_closes(
+        self,
+        broker: NETCONFBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+    ) -> None:
+        """Disconnect logs a warning and still force-closes transport and channel."""
+        monkeypatch.setattr(logging.getLogger("huginn"), "propagate", True)
+        with patch("huginn.brokers.netconf.AsyncNetconfDriver") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.server_capabilities = []
+            mock_driver.transport = MagicMock()
+            mock_driver.channel = MagicMock()
+            mock_driver.close.side_effect = error
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+            await broker.disconnect(connection_handle)
+
+            mock_driver.transport.close.assert_called_once()
+            mock_driver.channel.close.assert_called_once()
+            assert connection_handle.device_name not in broker._connections
+            assert any(
+                record.levelno == logging.WARNING
+                and connection_handle.device_name in record.message
+                for record in caplog.records
+            )
 
 
 class TestIsAlive:

@@ -6,6 +6,7 @@ operations.
 """
 
 import json
+import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -124,6 +125,25 @@ class HTTPBroker:
             return kwargs.get("path")
         return None
 
+    async def _close_prior_session(
+        self, device_name: str, new_session: aiohttp.ClientSession
+    ) -> None:
+        """Close any existing session for device_name before replacing it."""
+        previous = self._sessions.pop(device_name, None)
+        if previous is None:
+            return
+        try:
+            await previous.close()
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                "Failed to close prior HTTP session for %s: %s",
+                device_name,
+                error,
+            )
+        except BaseException:
+            await new_session.close()
+            raise
+
     async def connect(self, config: ConnectionConfig) -> ConnectionHandle:
         """Create an HTTP session for API interactions.
 
@@ -183,8 +203,11 @@ class HTTPBroker:
                 # The default jar drops cookies from hosts given as an IP address.
                 cookie_jar=aiohttp.CookieJar(unsafe=_needs_apic_login(config)),
             )
-        except Exception as e:
-            raise ConnectionError(f"Failed to create HTTP session: {e}") from e
+        except BaseException as e:
+            await connector.close()
+            if isinstance(e, Exception):
+                raise ConnectionError(f"Failed to create HTTP session: {e}") from e
+            raise
 
         if _needs_apic_login(config):
             try:
@@ -192,6 +215,8 @@ class HTTPBroker:
             except BaseException:
                 await session.close()
                 raise
+
+        await self._close_prior_session(config.device_name, session)
 
         self._sessions[config.device_name] = session
         self._configs[config.device_name] = config

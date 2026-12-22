@@ -340,6 +340,23 @@ class TestNetmikoConnect:
 
             assert "transport_options" not in mock_connect.call_args.kwargs
 
+    @pytest.mark.asyncio
+    async def test_connect_repeat_closes_previous_netmiko_connection(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Calling connect() twice for the same device disconnects the prior session."""
+        first_conn = MagicMock()
+        second_conn = MagicMock()
+        with patch(
+            "huginn.brokers.ssh.ConnectHandler",
+            side_effect=[first_conn, second_conn],
+        ):
+            await broker.connect(connection_config)
+            await broker.connect(connection_config)
+
+        first_conn.disconnect.assert_called_once()
+        assert broker._connections[connection_config.device_name] is second_conn
+
 
 class TestNetmikoDisconnect:
     """Disconnect via Netmiko."""

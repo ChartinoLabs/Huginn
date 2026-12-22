@@ -16,6 +16,7 @@ import logging
 import sys
 import time
 import uuid
+from contextlib import suppress
 from typing import Any
 
 from huginn.brokers._netmiko_auth import (
@@ -27,6 +28,7 @@ from huginn.brokers._netmiko_errors import (
     translate_netmiko_command_error,
     translate_netmiko_open_error,
 )
+from huginn.brokers._scrapli_lifecycle import force_close_scrapli_driver
 from huginn.brokers._ssh_platform import (
     COMMAND_SUFFIX,
     OS_TO_NETMIKO_DEVICE_TYPE,
@@ -64,13 +66,18 @@ try:
     from scrapli import AsyncScrapli  # type: ignore[import-untyped]
     from scrapli.driver import AsyncGenericDriver  # type: ignore[import-untyped]
     from scrapli.driver.network import AsyncNetworkDriver  # type: ignore[import-untyped]
-    from scrapli.exceptions import ScrapliConnectionNotOpened, ScrapliTimeout  # type: ignore[import-untyped]
+    from scrapli.exceptions import (  # type: ignore[import-untyped]
+        ScrapliConnectionError,
+        ScrapliConnectionNotOpened,
+        ScrapliTimeout,
+    )
 
     _SCRAPLI_AVAILABLE = True
 except ImportError:
     AsyncScrapli = None  # type: ignore[assignment]
     AsyncGenericDriver = None  # type: ignore[assignment]
     AsyncNetworkDriver = None  # type: ignore[assignment]
+    ScrapliConnectionError = Exception  # type: ignore[assignment]
     ScrapliConnectionNotOpened = Exception  # type: ignore[assignment]
     ScrapliTimeout = Exception  # type: ignore[assignment]
     _SCRAPLI_AVAILABLE = False
@@ -342,8 +349,22 @@ class SSHBroker:
 
         try:
             await driver.open()
-        except Exception as e:
-            raise translate_open_error(e, host=config.host) from e
+        except BaseException as e:
+            force_close_scrapli_driver(driver)
+            if isinstance(e, Exception):
+                raise translate_open_error(e, host=config.host) from e
+            raise
+
+        previous = self._connections.pop(config.device_name, None)
+        previous_backend = self._backends.pop(config.device_name, "scrapli")
+        if previous is not None:
+            try:
+                await self._close_connection(
+                    config.device_name, previous, previous_backend
+                )
+            except BaseException:
+                force_close_scrapli_driver(driver)
+                raise
 
         self._connections[config.device_name] = driver
         self._configs[config.device_name] = config
@@ -381,6 +402,18 @@ class SSHBroker:
         except Exception as e:
             raise translate_netmiko_open_error(e, host=config.host) from e
 
+        previous = self._connections.pop(config.device_name, None)
+        previous_backend = self._backends.pop(config.device_name, "scrapli")
+        if previous is not None:
+            try:
+                await self._close_connection(
+                    config.device_name, previous, previous_backend
+                )
+            except BaseException:
+                with suppress(Exception):
+                    await asyncio.to_thread(conn.disconnect)
+                raise
+
         self._connections[config.device_name] = conn
         self._configs[config.device_name] = config
         self._backends[config.device_name] = "netmiko"
@@ -392,6 +425,41 @@ class SSHBroker:
             state=ConnectionState.CONNECTED,
             metadata={"host": config.host, "port": config.port, "backend": "netmiko"},
         )
+
+    async def _close_connection(
+        self,
+        device_name: str,
+        driver: Any,  # noqa: ANN401
+        backend: str,
+    ) -> None:
+        """Close an SSH driver cleanly, force-closing Scrapli transport/channel."""
+        if backend == "scrapli":
+            try:
+                await driver.close()
+            except (
+                ScrapliConnectionNotOpened,
+                ScrapliConnectionError,
+                ScrapliTimeout,
+                BrokenPipeError,
+            ) as error:
+                logging.getLogger(__name__).warning(
+                    "SSH channel for %s failed to close cleanly: %s",
+                    device_name,
+                    error,
+                )
+            finally:
+                force_close_scrapli_driver(driver)
+        else:
+            # Netmiko — sync disconnect; wrap in to_thread for consistency
+            # (disconnect is fast but may do I/O).
+            try:
+                await asyncio.to_thread(driver.disconnect)
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    "Failed to close Netmiko session for %s: %s",
+                    device_name,
+                    error,
+                )
 
     async def disconnect(self, handle: ConnectionHandle) -> None:
         """Disconnect from a device.
@@ -409,26 +477,7 @@ class SSHBroker:
         self._configs.pop(handle.device_name, None)
         backend = self._backends.pop(handle.device_name, "scrapli")
 
-        if backend == "scrapli":
-            try:
-                await driver.close()
-            except (ScrapliConnectionNotOpened, BrokenPipeError) as error:
-                logging.getLogger(__name__).warning(
-                    "SSH channel for %s was already closed: %s",
-                    handle.device_name,
-                    error,
-                )
-        else:
-            # Netmiko — sync disconnect; wrap in to_thread for consistency
-            # (disconnect is fast but may do I/O).
-            try:
-                await asyncio.to_thread(driver.disconnect)
-            except Exception as error:
-                logging.getLogger(__name__).warning(
-                    "Failed to close Netmiko session for %s: %s",
-                    handle.device_name,
-                    error,
-                )
+        await self._close_connection(handle.device_name, driver, backend)
 
     async def is_alive(self, handle: ConnectionHandle) -> bool:
         """Check if a connection is still alive.
@@ -471,13 +520,16 @@ class SSHBroker:
         if handle.device_name in self._connections:
             driver = self._connections.pop(handle.device_name)
             backend = self._backends.pop(handle.device_name, "scrapli")
-            try:
-                if backend == "scrapli":
-                    await driver.close()
-                else:
+            if backend == "scrapli":
+                # Avoid driver.close() here: Scrapli's on_close hook calls
+                # get_prompt() and can stall for timeout_ops (30s) on a dead
+                # or wedged session.
+                force_close_scrapli_driver(driver)
+            else:
+                try:
                     await asyncio.to_thread(driver.disconnect)
-            except Exception:
-                pass  # nosec B110 - intentional: best-effort cleanup during reconnect
+                except Exception:
+                    pass  # nosec B110 - intentional: best-effort cleanup during reconnect
 
         config = self._configs[handle.device_name]
         return await self.connect(config)

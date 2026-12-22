@@ -1,5 +1,7 @@
 """Tests for SSHBroker implementation."""
 
+import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -270,6 +272,68 @@ class TestConnect:
 
             assert "timed out" in str(exc_info.value)
 
+    @pytest.mark.asyncio
+    async def test_connect_failed_open_force_closes_transport_and_channel(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Failed driver.open() closes any partially opened transport and channel."""
+        with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.transport = MagicMock()
+            mock_driver.channel = MagicMock()
+            mock_driver.open.side_effect = ScrapliTimeout("on_open timed out")
+            mock_driver_class.return_value = mock_driver
+
+            with pytest.raises(TimeoutError):
+                await broker.connect(connection_config)
+
+            mock_driver.transport.close.assert_called_once()
+            mock_driver.channel.close.assert_called_once()
+            assert connection_config.device_name not in broker._connections
+
+    @pytest.mark.asyncio
+    async def test_connect_cancelled_open_force_closes_and_reraises(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """CancelledError during open() closes transport/channel and propagates."""
+        with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.transport = MagicMock()
+            mock_driver.channel = MagicMock()
+            mock_driver.open.side_effect = asyncio.CancelledError()
+            mock_driver_class.return_value = mock_driver
+
+            with pytest.raises(asyncio.CancelledError):
+                await broker.connect(connection_config)
+
+            mock_driver.transport.close.assert_called_once()
+            mock_driver.channel.close.assert_called_once()
+            assert connection_config.device_name not in broker._connections
+
+    @pytest.mark.asyncio
+    async def test_connect_repeat_closes_previous_driver(
+        self, broker: SSHBroker, connection_config: ConnectionConfig
+    ) -> None:
+        """Calling connect() twice for the same device closes the prior driver."""
+        first_driver = AsyncMock()
+        first_driver.transport = MagicMock()
+        first_driver.channel = MagicMock()
+        second_driver = AsyncMock()
+        second_driver.transport = MagicMock()
+        second_driver.channel = MagicMock()
+
+        with patch(
+            "huginn.brokers.ssh.AsyncScrapli",
+            side_effect=[first_driver, second_driver],
+        ):
+            await broker.connect(connection_config)
+            await broker.connect(connection_config)
+
+        first_driver.close.assert_awaited_once()
+        first_driver.transport.close.assert_called_once()
+        first_driver.channel.close.assert_called_once()
+        assert broker._connections[connection_config.device_name] is second_driver
+
 
 class TestDisconnect:
     """Tests for disconnect method."""
@@ -301,24 +365,64 @@ class TestDisconnect:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "error", [ScrapliConnectionNotOpened("not open"), BrokenPipeError("closed")]
+        "error",
+        [
+            ScrapliConnectionNotOpened("not open"),
+            ScrapliConnectionError("connection lost"),
+            ScrapliTimeout("on_close timed out"),
+            BrokenPipeError("closed"),
+        ],
     )
-    async def test_disconnect_tolerates_already_closed_connection(
+    async def test_disconnect_tolerates_close_errors_and_force_closes(
         self,
         broker: SSHBroker,
         connection_config: ConnectionConfig,
         connection_handle: ConnectionHandle,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
         error: Exception,
     ) -> None:
-        """Disconnect should succeed when the channel is already closed."""
+        """Disconnect logs a warning and still force-closes transport and channel."""
+        monkeypatch.setattr(logging.getLogger("huginn"), "propagate", True)
         with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
             mock_driver = AsyncMock()
+            mock_driver.transport = MagicMock()
+            mock_driver.channel = MagicMock()
             mock_driver.close.side_effect = error
             mock_driver_class.return_value = mock_driver
 
             await broker.connect(connection_config)
-
             await broker.disconnect(connection_handle)
+
+            mock_driver.transport.close.assert_called_once()
+            mock_driver.channel.close.assert_called_once()
+            assert connection_handle.device_name not in broker._connections
+            assert any(
+                record.levelno == logging.WARNING
+                and connection_handle.device_name in record.message
+                for record in caplog.records
+            )
+
+    @pytest.mark.asyncio
+    async def test_disconnect_tolerates_missing_or_broken_transport_and_channel(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Force-close helper tolerates missing or failing transport/channel closes."""
+        with patch("huginn.brokers.ssh.AsyncScrapli") as mock_driver_class:
+            mock_driver = AsyncMock()
+            mock_driver.transport = None
+            mock_driver.channel = MagicMock()
+            mock_driver.channel.close.side_effect = OSError("already closed")
+            mock_driver.close.side_effect = ScrapliTimeout("stalled")
+            mock_driver_class.return_value = mock_driver
+
+            await broker.connect(connection_config)
+            await broker.disconnect(connection_handle)
+
+            mock_driver.channel.close.assert_called_once()
 
 
 class TestIsAlive:
@@ -391,6 +495,38 @@ class TestReconnect:
 
             assert new_handle.device_name == connection_handle.device_name
             assert new_handle.state == ConnectionState.CONNECTED
+
+    @pytest.mark.asyncio
+    async def test_reconnect_force_closes_without_calling_driver_close(
+        self,
+        broker: SSHBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Reconnect force-closes transport/channel instead of slow driver.close()."""
+        first_driver = AsyncMock()
+        first_driver.transport = MagicMock()
+        first_driver.channel = MagicMock()
+        first_driver.close.side_effect = AssertionError(
+            "driver.close() must not be awaited during Scrapli reconnect"
+        )
+        second_driver = AsyncMock()
+        second_driver.transport = MagicMock()
+        second_driver.channel = MagicMock()
+
+        with patch(
+            "huginn.brokers.ssh.AsyncScrapli",
+            side_effect=[first_driver, second_driver],
+        ):
+            await broker.connect(connection_config)
+            new_handle = await broker.reconnect(connection_handle)
+
+        first_driver.close.assert_not_awaited()
+        first_driver.transport.close.assert_called_once()
+        first_driver.channel.close.assert_called_once()
+        second_driver.open.assert_awaited_once()
+        assert broker._connections[connection_handle.device_name] is second_driver
+        assert new_handle.state == ConnectionState.CONNECTED
 
     @pytest.mark.asyncio
     async def test_reconnect_invalid_handle(

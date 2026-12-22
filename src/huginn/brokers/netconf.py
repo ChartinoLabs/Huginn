@@ -4,11 +4,14 @@ This module provides a NETCONF broker implementation that uses scrapli_netconf
 for NETCONF protocol connectivity. It supports get and edit-config operations.
 """
 
+import logging
 import time
 import uuid
 from typing import Any
 
 from scrapli.exceptions import (
+    ScrapliConnectionError,
+    ScrapliConnectionNotOpened,
     ScrapliTimeout,
 )
 from scrapli_netconf import AsyncNetconfDriver
@@ -16,6 +19,7 @@ from scrapli_netconf.response import NetconfResponse
 
 from huginn.brokers._scrapli_auth import build_auth_kwargs
 from huginn.brokers._scrapli_errors import translate_open_error
+from huginn.brokers._scrapli_lifecycle import force_close_scrapli_driver
 from huginn.brokers.exceptions import (
     CapabilityError,
     ConfigurationError,
@@ -151,8 +155,19 @@ class NETCONFBroker:
 
         try:
             await driver.open()
-        except Exception as e:
-            raise translate_open_error(e, host=config.host) from e
+        except BaseException as e:
+            force_close_scrapli_driver(driver)
+            if isinstance(e, Exception):
+                raise translate_open_error(e, host=config.host) from e
+            raise
+
+        previous = self._connections.pop(config.device_name, None)
+        if previous is not None:
+            try:
+                await self._close_driver(config.device_name, previous)
+            except BaseException:
+                force_close_scrapli_driver(driver)
+                raise
 
         self._connections[config.device_name] = driver
         self._configs[config.device_name] = config
@@ -174,6 +189,24 @@ class NETCONFBroker:
             },
         )
 
+    async def _close_driver(self, device_name: str, driver: AsyncNetconfDriver) -> None:
+        """Close a NETCONF driver cleanly, always force-closing transport/channel."""
+        try:
+            await driver.close()
+        except (
+            ScrapliConnectionNotOpened,
+            ScrapliConnectionError,
+            ScrapliTimeout,
+            BrokenPipeError,
+        ) as error:
+            logging.getLogger(__name__).warning(
+                "NETCONF channel for %s failed to close cleanly: %s",
+                device_name,
+                error,
+            )
+        finally:
+            force_close_scrapli_driver(driver)
+
     async def disconnect(self, handle: ConnectionHandle) -> None:
         """Disconnect from a device.
 
@@ -188,7 +221,7 @@ class NETCONFBroker:
 
         driver = self._connections.pop(handle.device_name)
         self._configs.pop(handle.device_name, None)
-        await driver.close()
+        await self._close_driver(handle.device_name, driver)
 
     async def is_alive(self, handle: ConnectionHandle) -> bool:
         """Check if a connection is still alive.
@@ -227,6 +260,8 @@ class NETCONFBroker:
                 await driver.close()
             except Exception:
                 pass  # nosec B110 - intentional: best-effort cleanup during reconnect
+            finally:
+                force_close_scrapli_driver(driver)
 
         config = self._configs[handle.device_name]
         return await self.connect(config)
