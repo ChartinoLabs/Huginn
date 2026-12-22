@@ -1,10 +1,13 @@
 """Tests for HTTPBroker implementation."""
 
+import asyncio
+import builtins
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from aiohttp import ServerTimeoutError
+from aiohttp import ServerTimeoutError, web
+from aiohttp.test_utils import TestServer
 
 from huginn.brokers import (
     AuthenticationError,
@@ -19,6 +22,7 @@ from huginn.brokers import (
     NotConnectedError,
     TimeoutError,
 )
+from huginn.brokers._connection_loss import needs_liveness_check
 
 
 @pytest.fixture
@@ -196,6 +200,60 @@ class TestConnect:
 
         first_session.close.assert_awaited_once()
         assert broker._sessions[connection_config.device_name] is second_session
+
+    @pytest.mark.asyncio
+    async def test_connect_apic_login_asyncio_timeout_closes_session(
+        self, broker: HTTPBroker
+    ) -> None:
+        """APIC login asyncio timeout raises TimeoutError and closes session."""
+        config = ConnectionConfig(
+            device_name="apic-1",
+            host="apic.example.com",
+            port=443,
+            os="apic",
+            credentials={"username": "admin", "password": "secret"},
+            options={"verify_ssl": False},
+        )
+        with patch("huginn.brokers.http.aiohttp.ClientSession") as mock_session_class:
+            mock_session = MagicMock()
+            mock_session.post = MagicMock(side_effect=builtins.TimeoutError())
+            mock_session.close = AsyncMock()
+            mock_session_class.return_value = mock_session
+
+            with pytest.raises(TimeoutError) as exc_info:
+                await broker.connect(config)
+
+            assert "apic.example.com" in str(exc_info.value)
+            assert "request timed out" in str(exc_info.value)
+            assert isinstance(exc_info.value.__cause__, builtins.TimeoutError)
+            mock_session.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_connect_apic_login_server_timeout_closes_session(
+        self, broker: HTTPBroker
+    ) -> None:
+        """APIC login ServerTimeoutError raises TimeoutError and closes session."""
+        config = ConnectionConfig(
+            device_name="apic-1",
+            host="apic.example.com",
+            port=443,
+            os="apic",
+            credentials={"username": "admin", "password": "secret"},
+            options={"verify_ssl": False},
+        )
+        with patch("huginn.brokers.http.aiohttp.ClientSession") as mock_session_class:
+            mock_session = MagicMock()
+            mock_session.post = MagicMock(
+                side_effect=ServerTimeoutError("read timeout")
+            )
+            mock_session.close = AsyncMock()
+            mock_session_class.return_value = mock_session
+
+            with pytest.raises(TimeoutError, match="read timeout") as exc_info:
+                await broker.connect(config)
+
+            assert isinstance(exc_info.value.__cause__, ServerTimeoutError)
+            mock_session.close.assert_awaited_once()
 
 
 class TestDisconnect:
@@ -412,6 +470,30 @@ class TestGet:
             with pytest.raises(TimeoutError):
                 await broker.get(connection_handle, "/api/v1/data")
 
+    @pytest.mark.asyncio
+    async def test_get_asyncio_timeout(
+        self,
+        broker: HTTPBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test GET raises TimeoutError on asyncio.TimeoutError and flags liveness."""
+        with patch("huginn.brokers.http.aiohttp.ClientSession") as mock_session_class:
+            mock_session = MagicMock()
+            mock_session.get = MagicMock(side_effect=builtins.TimeoutError())
+            mock_session_class.return_value = mock_session
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(TimeoutError) as exc_info:
+                await broker.get(connection_handle, "/api/v1/data")
+
+            assert (
+                str(exc_info.value) == "GET /api/v1/data timed out: request timed out"
+            )
+            assert isinstance(exc_info.value.__cause__, builtins.TimeoutError)
+            assert needs_liveness_check(exc_info.value, connection_handle) is True
+
 
 class TestEdit:
     """Tests for edit operations."""
@@ -580,6 +662,95 @@ class TestEdit:
 
             with pytest.raises(TimeoutError):
                 await broker.edit(connection_handle, "{}", path="/api/v1/data")
+
+    @pytest.mark.asyncio
+    async def test_edit_asyncio_timeout(
+        self,
+        broker: HTTPBroker,
+        connection_config: ConnectionConfig,
+        connection_handle: ConnectionHandle,
+    ) -> None:
+        """Test edit raises TimeoutError on asyncio.TimeoutError."""
+        with patch("huginn.brokers.http.aiohttp.ClientSession") as mock_session_class:
+            mock_session = MagicMock()
+            mock_session.request = MagicMock(side_effect=builtins.TimeoutError())
+            mock_session_class.return_value = mock_session
+
+            await broker.connect(connection_config)
+
+            with pytest.raises(TimeoutError) as exc_info:
+                await broker.edit(
+                    connection_handle,
+                    "{}",
+                    path="/api/v1/data",
+                    method="PUT",
+                )
+
+            assert (
+                str(exc_info.value) == "PUT /api/v1/data timed out: request timed out"
+            )
+            assert isinstance(exc_info.value.__cause__, builtins.TimeoutError)
+
+
+class TestRealTotalTimeout:
+    """Integration tests verifying real aiohttp ClientTimeout(total=...) expiry."""
+
+    @pytest.mark.asyncio
+    async def test_real_total_timeout_raises_broker_timeout_error(self) -> None:
+        """Real aiohttp total timeout raises TimeoutError on GET, edit, and APIC."""
+        release = asyncio.Event()
+
+        async def slow_handler(request: web.Request) -> web.Response:
+            await release.wait()
+            return web.json_response({"ok": True})
+
+        app = web.Application()
+        app.router.add_get("/slow", slow_handler)
+        app.router.add_post("/slow", slow_handler)
+        app.router.add_post("/api/aaaLogin.json", slow_handler)
+
+        broker = HTTPBroker(broker_id="timeout-test")
+        try:
+            async with TestServer(app, host="127.0.0.1") as server:
+                assert server.port is not None
+                config = ConnectionConfig(
+                    device_name="slow-api",
+                    host="127.0.0.1",
+                    port=server.port,
+                    options={"scheme": "http", "timeout": 0.02},
+                )
+                handle = await broker.connect(config)
+                try:
+                    with pytest.raises(TimeoutError) as get_exc:
+                        await broker.get(handle, "/slow")
+                    assert "GET /slow timed out: request timed out" == str(
+                        get_exc.value
+                    )
+                    assert needs_liveness_check(get_exc.value, handle) is True
+
+                    with pytest.raises(TimeoutError) as edit_exc:
+                        await broker.edit(handle, "{}", path="/slow", method="POST")
+                    assert "POST /slow timed out: request timed out" == str(
+                        edit_exc.value
+                    )
+                finally:
+                    await broker.disconnect(handle)
+
+                apic_config = ConnectionConfig(
+                    device_name="slow-apic",
+                    host="127.0.0.1",
+                    port=server.port,
+                    os="apic",
+                    credentials={"username": "admin", "password": "secret"},
+                    options={"scheme": "http", "timeout": 0.02},
+                )
+                with pytest.raises(TimeoutError) as apic_exc:
+                    await broker.connect(apic_config)
+                assert "APIC login to 127.0.0.1 timed out: request timed out" == str(
+                    apic_exc.value
+                )
+        finally:
+            release.set()
 
 
 class TestProtocolCompliance:
