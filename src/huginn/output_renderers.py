@@ -649,9 +649,17 @@ def render_validation_result(
     elif result.warnings or result.errors:
         console.print()
         for warning in result.warnings:
-            console.print(f"WARNING [{warning.code}]: {warning.message}", markup=False)
+            console.print(
+                f"WARNING [{warning.code}]: {warning.message}",
+                markup=False,
+                soft_wrap=True,
+            )
         for error in result.errors:
-            console.print(f"ERROR [{error.code}]: {error.message}", markup=False)
+            console.print(
+                f"ERROR [{error.code}]: {error.message}",
+                markup=False,
+                soft_wrap=True,
+            )
 
     console.print()
     console.print(
