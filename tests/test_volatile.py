@@ -850,6 +850,9 @@ _YEAR = 365 * _DAY
         ("1 day, 2 hours", 93600),
         ("1 week, 2 days", 604800 + 2 * 86400),
         ("45 seconds", 45),
+        # Cisco SD-WAN controllers abbreviate everything below a day.
+        ("1 days 05 hrs 30 min 22 sec", _DAY + 5 * 3600 + 30 * 60 + 22),
+        ("0 days 01 hrs 10 min 31 sec", 4231),
         (
             "3 weeks, 4 days, 5 hours, 6 minutes, 7 seconds",
             3 * 604800 + 4 * 86400 + 5 * 3600 + 6 * 60 + 7,

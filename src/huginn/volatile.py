@@ -708,7 +708,8 @@ def parse_duration_seconds(duration: str) -> int | None:
     Handles both verbose and compact forms emitted across different IOS
     commands:
 
-    - Verbose: ``"1 year, 5 weeks, 2 days, 13 hours, 30 minutes, 45 seconds"``
+    - Verbose: ``"1 year, 5 weeks, 2 days, 13 hours, 30 minutes, 45 seconds"``,
+      with ``hrs``, ``min`` and ``sec`` also accepted
     - Compact: ``[Ny][Nw][Nd][Nh][Nm][Ns]`` in that order with every part
       optional (``"1d02h"``, ``"2w3d"``, ``"1y2w"``, ``"33m"``), optionally
       followed by ``"HH:MM:SS"`` (``"2d03:04:05"``, ``"29w5d 22:42:36"``)
@@ -734,7 +735,9 @@ def parse_duration_seconds(duration: str) -> int | None:
         total = parse(duration)
         if total is not None:
             return total
-    verbose = re.findall(r"(\d+)\s+(year|week|day|hour|minute|second)s?", duration)
+    verbose = re.findall(
+        r"(\d+)\s+(year|week|day|hour|hr|minute|min|second|sec)s?\b", duration
+    )
     if verbose:
         return sum(
             int(count) * _DURATION_UNIT_SECONDS[unit[0]] for count, unit in verbose
