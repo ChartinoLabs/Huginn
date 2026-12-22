@@ -369,7 +369,7 @@ def render_result(console: Console, data: object) -> None:
         console.print(_mapping_table(data, is_terminal=console.is_terminal))
         return
     if isinstance(data, str):
-        console.print(data, markup=False)
+        console.print(data, markup=False, highlight=False)
         return
     console.print(data)
 

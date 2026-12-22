@@ -621,8 +621,9 @@ def test_output_result_mapping_and_raw_string_preserve_bracketed_markup(
     tmp_path: Path,
 ) -> None:
     """Mappings, raw string results, and string renderables disable markup parsing."""
-    raw_value = "[/configure router] [red]Interface [/0/1] down"
-    renderable_str = "[/configure router] [bold]Interface [/0/1] status"
+    mapping_value = "[/configure router] [red]Interface [/0/1] down"
+    raw_result = "[/configure router] [red]Raw [/0/2] output"
+    renderable_str = "[/configure router] [bold]Interface [/0/3] status"
     output = Output(
         log_file=tmp_path / "huginn.log",
         force_terminal=True,
@@ -631,11 +632,12 @@ def test_output_result_mapping_and_raw_string_preserve_bracketed_markup(
     output.console.width = 240
 
     with output.console.capture() as capture:
-        output.result({"[/key]": raw_value})
-        output.result(raw_value)
+        output.result({"[/key]": mapping_value})
+        output.result(raw_result)
         output.print_renderable(renderable_str)
 
     rendered = capture.get()
     assert "[/key]" in rendered
-    assert raw_value in rendered
+    assert mapping_value in rendered
+    assert raw_result in rendered
     assert renderable_str in rendered
