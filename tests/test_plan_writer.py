@@ -120,3 +120,17 @@ def test_load_raw_yaml_requires_mapping(tmp_path: Path) -> None:
     path.write_text("- a\n")
     with pytest.raises(PlanWriteError, match="Expected mapping"):
         load_raw_yaml(path)
+
+
+@pytest.mark.parametrize(
+    "bad_name",
+    ["../../evil", "/tmp/evil", "sub/dir", "sub\\dir", "", ".", "..", "C:evil"],
+)
+def test_cases_and_groups_file_path_reject_unsafe_names(
+    tmp_path: Path, bad_name: str
+) -> None:
+    """Path traversal and unsafe names raise PlanWriteError."""
+    with pytest.raises(PlanWriteError, match="Invalid test cases file name"):
+        cases_file_path(tmp_path, bad_name)
+    with pytest.raises(PlanWriteError, match="Invalid groups file name"):
+        groups_file_path(tmp_path, bad_name)

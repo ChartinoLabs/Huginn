@@ -14,6 +14,7 @@ from typing import cast
 
 import yaml
 
+from huginn._path_safety import safe_child_path, validate_safe_identifier
 from huginn.loaders import discover_yaml_files
 
 
@@ -23,12 +24,24 @@ class PlanWriteError(ValueError):
 
 def cases_file_path(plan_path: Path, name: str) -> Path:
     """Return the file under ``test_cases/`` that holds a set of test cases."""
-    return plan_path / "test_cases" / f"{name}.yaml"
+    try:
+        validate_safe_identifier(name, kind="test cases file name")
+        return safe_child_path(
+            plan_path / "test_cases", f"{name}.yaml", kind="test cases file name"
+        )
+    except ValueError as exc:
+        raise PlanWriteError(str(exc)) from exc
 
 
 def groups_file_path(plan_path: Path, name: str) -> Path:
     """Return the file under ``groups/`` that holds a set of groups."""
-    return plan_path / "groups" / f"{name}.yaml"
+    try:
+        validate_safe_identifier(name, kind="groups file name")
+        return safe_child_path(
+            plan_path / "groups", f"{name}.yaml", kind="groups file name"
+        )
+    except ValueError as exc:
+        raise PlanWriteError(str(exc)) from exc
 
 
 def write_test_cases(

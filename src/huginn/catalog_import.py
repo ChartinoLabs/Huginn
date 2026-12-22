@@ -23,6 +23,7 @@ from typing import cast
 
 import yaml
 
+from huginn._path_safety import validate_safe_identifier
 from huginn.enums import MatchLevel, TargetMode
 from huginn.loaders import ConfigurationError, load_test_plan
 from huginn.models import Testbed, TestCaseDefinition, TestPlan
@@ -814,6 +815,10 @@ def compute_import_plan(
     gets a target update instead. Nothing is ever removed.
     """
     options = options or ImportOptions()
+    try:
+        validate_safe_identifier(options.group_id, kind="group_id")
+    except ValueError as exc:
+        raise CatalogImportError(str(exc)) from exc
     matches, misses, selection = _select(catalog, scope, options)
     entries_by_job = {entry.job: entry for entry in catalog.entries}
     new_jobs, updates, skipped = _partition_selected(selection, test_plan, options)
@@ -949,6 +954,10 @@ def check_import_plan(plan_path: Path, import_plan: ImportPlan) -> None:
             group is not defined under ``groups/``, or a phase is named and
             the plan has no scenarios file.
     """
+    try:
+        validate_safe_identifier(import_plan.group_id, kind="group_id")
+    except ValueError as exc:
+        raise CatalogImportError(str(exc)) from exc
     if not plan_path.is_dir():
         raise CatalogImportError(
             f"Test plan must be a directory to import into: {plan_path}"

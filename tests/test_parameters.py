@@ -10,6 +10,7 @@ from huginn.parameters import (
     ParameterStoreError,
     list_available_parameters,
     load_test_case_parameters,
+    parameter_file_path,
 )
 
 
@@ -116,3 +117,64 @@ def test_list_available_parameters_returns_empty_for_missing_dir(
 ) -> None:
     """list_available_parameters returns empty dict when the directory is absent."""
     assert list_available_parameters(tmp_path / "nonexistent") == {}
+
+
+@pytest.mark.parametrize(
+    "bad_test_id",
+    [
+        "/tmp/pwned",
+        "../../escape",
+        "bgp/peer-state",
+        "bgp\\peer-state",
+        "",
+        "   ",
+        ".",
+        "..",
+        "C:evil",
+    ],
+)
+def test_parameter_file_path_rejects_unsafe_test_id(
+    tmp_path: Path, bad_test_id: str
+) -> None:
+    """Unsafe test IDs are rejected before constructing parameter file paths."""
+    with pytest.raises(ParameterStoreError, match="Invalid test_id"):
+        parameter_file_path(tmp_path / "parameters", bad_test_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_test_id",
+    ["../../escape", "bgp/peer-state", ""],
+)
+async def test_parameter_manager_save_rejects_unsafe_test_id_without_writing(
+    tmp_path: Path, bad_test_id: str
+) -> None:
+    """ParameterManager.save rejects unsafe IDs without creating any files."""
+    parameters_dir = tmp_path / "nested" / "parameters"
+    manager = ParameterManager(parameters_dir=parameters_dir, test_id=bad_test_id)
+
+    with pytest.raises(ParameterStoreError, match="Invalid test_id"):
+        await manager.save({"ok": True})
+
+    assert not parameters_dir.exists()
+    assert not (tmp_path / "escape.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_parameter_manager_save_rejects_absolute_path_without_overwriting(
+    tmp_path: Path,
+) -> None:
+    """An absolute path test_id cannot create or overwrite files outside dir."""
+    outside = tmp_path / "pwned.json"
+    outside.write_text('{"original": true}', encoding="utf-8")
+    parameters_dir = tmp_path / "parameters"
+    manager = ParameterManager(
+        parameters_dir=parameters_dir,
+        test_id=str(outside.with_suffix("")),
+    )
+
+    with pytest.raises(ParameterStoreError, match="Invalid test_id"):
+        await manager.save({"overwritten": True})
+
+    assert json.loads(outside.read_text(encoding="utf-8")) == {"original": True}
+    assert not parameters_dir.exists()

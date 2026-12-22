@@ -770,3 +770,100 @@ def test_load_test_plan_rejects_too_many_distinct_inclusion_paths(
 
     with pytest.raises(ConfigurationError, match="nested-group paths"):
         load_test_plan(path)
+
+
+_UNSAFE_PLAN_IDENTIFIERS = [
+    "",
+    "   ",
+    ".",
+    "..",
+    "../../escape",
+    "a/b",
+    "a\\b",
+    "/tmp/pwned",
+    "C:evil",
+    "..leading",
+    "trailing..",
+]
+
+
+@pytest.mark.parametrize("bad_id", _UNSAFE_PLAN_IDENTIFIERS)
+def test_load_test_plan_rejects_unsafe_test_id(tmp_path: Path, bad_id: str) -> None:
+    """Unsafe test_id values are rejected with ConfigurationError."""
+    plan = {
+        "test_cases": {bad_id: {"title": "Test", "job": "jobs/x.py"}},
+        "test_case_groups": {"grp": {"tests": [bad_id or "x"]}},
+        "scenarios": {"s": {"phases": {"p": {"test_case_groups": ["grp"]}}}},
+    }
+    plan_file = tmp_path / "plan.yaml"
+    plan_file.write_text(yaml.safe_dump(plan), encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="Invalid test_id"):
+        load_test_plan(plan_file)
+
+
+@pytest.mark.parametrize("bad_id", _UNSAFE_PLAN_IDENTIFIERS)
+def test_load_test_plan_rejects_unsafe_group_id(tmp_path: Path, bad_id: str) -> None:
+    """Unsafe group_id values are rejected with ConfigurationError."""
+    plan = {
+        "test_cases": {"1.0.0": {"title": "Test", "job": "jobs/x.py"}},
+        "test_case_groups": {bad_id: {"tests": ["1.0.0"]}},
+        "scenarios": {"s": {"phases": {"p": {"test_case_groups": [bad_id or "x"]}}}},
+    }
+    plan_file = tmp_path / "plan.yaml"
+    plan_file.write_text(yaml.safe_dump(plan), encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="Invalid group_id"):
+        load_test_plan(plan_file)
+
+
+@pytest.mark.parametrize("bad_id", _UNSAFE_PLAN_IDENTIFIERS)
+def test_load_test_plan_rejects_unsafe_scenario_id(tmp_path: Path, bad_id: str) -> None:
+    """Unsafe scenario_id values are rejected with ConfigurationError."""
+    plan = {
+        "test_cases": {"1.0.0": {"title": "Test", "job": "jobs/x.py"}},
+        "test_case_groups": {"grp": {"tests": ["1.0.0"]}},
+        "scenarios": {bad_id: {"phases": {"p": {"test_case_groups": ["grp"]}}}},
+    }
+    plan_file = tmp_path / "plan.yaml"
+    plan_file.write_text(yaml.safe_dump(plan), encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="Invalid scenario_id"):
+        load_test_plan(plan_file)
+
+
+@pytest.mark.parametrize("bad_id", _UNSAFE_PLAN_IDENTIFIERS)
+def test_load_test_plan_rejects_unsafe_phase_name(tmp_path: Path, bad_id: str) -> None:
+    """Unsafe phase_name values are rejected with ConfigurationError."""
+    plan = {
+        "test_cases": {"1.0.0": {"title": "Test", "job": "jobs/x.py"}},
+        "test_case_groups": {"grp": {"tests": ["1.0.0"]}},
+        "scenarios": {"s": {"phases": {bad_id: {"test_case_groups": ["grp"]}}}},
+    }
+    plan_file = tmp_path / "plan.yaml"
+    plan_file.write_text(yaml.safe_dump(plan), encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="Invalid phase_name"):
+        load_test_plan(plan_file)
+
+
+def test_load_test_plan_allows_colons_dots_and_underscores_in_ids(
+    tmp_path: Path,
+) -> None:
+    """Valid identifiers using colons, dots, hyphens, and underscores load cleanly."""
+    plan = {
+        "test_cases": {"bgp:peer_state.v1": {"title": "Test", "job": "jobs/x.py"}},
+        "test_case_groups": {"routing:v1_checks": {"tests": ["bgp:peer_state.v1"]}},
+        "scenarios": {
+            "change:2026_01": {
+                "phases": {"phase:1.pre": {"test_case_groups": ["routing:v1_checks"]}}
+            }
+        },
+    }
+    plan_file = tmp_path / "plan.yaml"
+    plan_file.write_text(yaml.safe_dump(plan), encoding="utf-8")
+
+    loaded = load_test_plan(plan_file)
+    assert "bgp:peer_state.v1" in loaded.test_cases
+    assert "routing:v1_checks" in loaded.test_case_groups
+    assert "phase:1.pre" in loaded.scenarios["change:2026_01"].phases

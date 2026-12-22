@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from huginn._path_safety import safe_child_path, validate_safe_identifier
+
 
 class ParameterStoreError(RuntimeError):
     """Raised when learned parameters cannot be loaded or persisted."""
@@ -12,7 +14,11 @@ class ParameterStoreError(RuntimeError):
 
 def parameter_file_path(parameters_dir: Path, test_id: str) -> Path:
     """Return the canonical JSON path for a test case's parameters."""
-    return parameters_dir / f"{test_id}.json"
+    try:
+        validate_safe_identifier(test_id, kind="test_id")
+        return safe_child_path(parameters_dir, f"{test_id}.json", kind="test_id")
+    except ValueError as error:
+        raise ParameterStoreError(str(error)) from error
 
 
 def load_test_case_parameters(
@@ -55,9 +61,10 @@ class ParameterManager:
 
     async def save(self, payload: Mapping[str, object]) -> None:
         """Persist learned parameters for the current test case."""
+        path = parameter_file_path(self.parameters_dir, self.test_id)
         self.parameters_dir.mkdir(parents=True, exist_ok=True)
         try:
-            parameter_file_path(self.parameters_dir, self.test_id).write_text(
+            path.write_text(
                 json.dumps(payload, indent=2),
                 encoding="utf-8",
             )
