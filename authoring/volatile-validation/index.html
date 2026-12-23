@@ -2208,7 +2208,7 @@
 <a id="__codelineno-0-85" name="__codelineno-0-85" href="#__codelineno-0-85"></a>        <span class="k">return</span> <span class="n">observations</span>
 </code></pre></div>
 <p>That is the entire job. There are no message constants, no <code>TypedDict</code>s, no <code>check_command_support</code>, no <code>gather_state</code>, and no <code>compare_state</code>. The base class provides all of them.</p>
-<p>Running it in learning mode saves only the per-device operator, for example <code>{"devices": {"r1": {"operator": "gte"}}}</code>. The first execution in a testing run passes with "r1: observations for bgp-neighbor-keepalives-sent recorded (first in this run, no prior to compare against)". A later execution in the same run fails if a neighbor's count drops.</p>
+<p>Running it in learning mode saves the operator for each device that has something to observe, for example <code>{"devices": {"r1": {"operator": "gte"}}}</code>. The first execution in a testing run passes with "r1: observations for bgp-neighbor-keepalives-sent recorded (first in this run, no prior to compare against)". A later execution in the same run fails if a neighbor's count drops.</p>
 <h3 id="sharing-boilerplate-across-volatile-jobs">Sharing boilerplate across volatile jobs<a class="headerlink" href="#sharing-boilerplate-across-volatile-jobs" title="Permanent link">&para;</a></h3>
 <p>The example above repeats the <code>muninn</code> parse pipeline inside <code>gather_observations</code>. If your job package contains many volatile jobs that all use the same parsing pipeline, factor that boilerplate into a package-local intermediate base class that overrides <code>gather_observations</code> once and exposes a smaller <code>extract_observations(device_name, parsed)</code> hook for subclasses. Volatile jobs in that package then inherit from your intermediate base and only need to declare <code>SERIES_PREFIX</code>, <code>command</code>, and <code>extract_observations</code>.</p>
 <p>This is a job-package convention, not a framework requirement. The framework only knows about <code>OperatorVolatileLearningTestCase</code> and its <code>gather_observations</code> hook.</p>
@@ -2270,7 +2270,7 @@
 <h4 id="series-that-disappear">Series that disappear<a class="headerlink" href="#series-that-disappear" title="Permanent link">&para;</a></h4>
 <p>If a series was observed earlier in the run but its device doesn't yield it now, the base class records a FAILED result naming the series, and does so at every later boundary until the series returns. Two cases differ:</p>
 <ul>
-<li>With the <code>"any"</code> operator, or for a device missing from the parameter file, the result is INFO, so it doesn't fail the test.</li>
+<li>With the <code>"any"</code> operator, the result is INFO, so it doesn't fail the test.</li>
 <li>If <code>gather_observations</code> recorded an ERRORED result whose message starts with the device name, that device's missing series aren't reported, because its output couldn't be read.</li>
 </ul>
 <p>If a scenario removes the object on purpose, set the device's operator to <code>"any"</code> in the later variants or leave the job out of those groups, and check the removal with a separate job.</p>
@@ -2287,7 +2287,7 @@
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>        <span class="n">NO_OBSERVATIONS_REASON</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="o">.</span><span class="n">name</span><span class="p">),</span>
 <a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="p">)</span>
 </code></pre></div>
-<p>Use <code>ResultStatus.FAILED</code> instead when the observed objects are expected to exist. <code>gather_observations</code> runs only in testing mode, so this does not affect learning.</p>
+<p>Use <code>ResultStatus.FAILED</code> instead when the observed objects are expected to exist. This fails the learning run too, and keeps the device in the parameter file so that prune does not exclude it.</p>
 <h2 id="choosing-a-comparison-operator">Choosing a comparison operator<a class="headerlink" href="#choosing-a-comparison-operator" title="Permanent link">&para;</a></h2>
 <p>The operator lives in the parameter file, one per device:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
@@ -2297,7 +2297,7 @@
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="p">}</span>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="p">}</span>
 </code></pre></div>
-<p>In learning mode, the base class writes the class attribute <code>DEFAULT_OPERATOR</code> (<code>"gte"</code> unless the job overrides it) for every applicable device. Learning does not call <code>gather_observations</code>, so it records no observations and no series identity. In testing mode, the base class loads the file and applies each device's operator to that device's observations.</p>
+<p>In learning mode, the base class writes the class attribute <code>DEFAULT_OPERATOR</code> (<code>"gte"</code> unless the job overrides it) for every applicable device that <code>gather_observations</code> yields an observation for. A device without one is recorded as <code>NOT_APPLICABLE</code>, so that <a href="../../reference/prune/">prune</a> can exclude it. Learning records no observations and no series identity. In testing mode, the base class loads the file and applies each device's operator to that device's observations.</p>
 <p>The default operator for most volatile attributes is <code>gte</code> (greater than or equal to) - counters increment, uptimes grow, table versions advance. Override <code>DEFAULT_OPERATOR</code> on the job class only when a different direction is the normal case for the attribute.</p>
 <p>The supported operators are:</p>
 <table>
@@ -2330,7 +2330,7 @@
 </tr>
 </tbody>
 </table>
-<p>A device that is missing from the parameter file always passes. Any other operator value raises <code>ValueError</code>, and the test ERRORs.</p>
+<p>A device that is missing from the parameter file, such as one that had nothing to observe when learning, uses <code>DEFAULT_OPERATOR</code>. Any other operator value raises <code>ValueError</code>, and the test ERRORs.</p>
 <p>To use a different operator for one phase boundary, create a post-change variant with <a href="../../reference/reconcile/">Parameter Reconciliation</a>, then hand-edit <code>devices.&lt;device&gt;.operator</code> in the variant's copied parameter file. For example, a scenario that resets BGP sessions on <code>r1</code> sets <code>r1</code> to <code>lt</code> (the post-change uptime is <em>less than</em> the pre-change uptime). Do not re-learn the variant: re-learning overwrites every device's operator with <code>DEFAULT_OPERATOR</code> again.</p>
 <p>The <code>"any"</code> operator is special - observations are still recorded in the chain, but comparisons always pass and a missing series is only reported as INFO. Use <code>"any"</code> at phase boundaries where the impact on individual series is heterogeneous (e.g., a disruption that resets some sessions but not others).</p>
 <h2 id="series-identity-discipline">Series identity discipline<a class="headerlink" href="#series-identity-discipline" title="Permanent link">&para;</a></h2>

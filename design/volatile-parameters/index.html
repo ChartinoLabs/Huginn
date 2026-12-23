@@ -2348,7 +2348,7 @@
   common single-operator pattern. Fixes the parameter schema to a
   per-device operator, <code>{"devices": {&lt;device&gt;: {"operator": str}}}</code>
   (<code>OperatorVolatileParameters</code>), learns <code>DEFAULT_OPERATOR</code> (<code>"gte"</code>)
-  for each device, provides command-based applicability checking,
+  for each device that has something to observe, provides command-based applicability checking,
   operator comparison via <code>apply_operator</code>, and an <code>"any"</code> operator
   that records observations in the chain but always passes. Subclasses
   declare <code>SERIES_PREFIX</code> and <code>command</code>, then implement
