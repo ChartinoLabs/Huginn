@@ -558,11 +558,42 @@ class OperatorVolatileLearningTestCase(
         self,
         context: Context,
     ) -> OperatorVolatileParameters:
-        """Persist a per-device operator as the learned parameter payload."""
-        devices: dict[str, OperatorVolatileDeviceParameters] = {}
-        for device in context.targets:
-            devices[device.name] = {"operator": self.DEFAULT_OPERATOR}
-        return {"devices": devices}
+        """Persist a per-device operator as the learned parameter payload.
+
+        In learning mode, a device with nothing to observe is left out and
+        recorded as NOT_APPLICABLE, so that prune can exclude it. A device
+        the job reported otherwise, such as FAILED, is kept.
+        """
+        from huginn.enums import (  # local import to avoid cycles
+            ExecutionMode,
+            ResultStatus,
+        )
+
+        names = [device.name for device in context.targets]
+        if context.mode == ExecutionMode.LEARNING:
+            observed = {o.device for o in await self.gather_observations(context)}
+            for name in [name for name in names if name not in observed]:
+                reported = {
+                    check.status
+                    for check in context.results.checks
+                    if message_names_device(check.message, name)
+                } - {ResultStatus.INFO.value}
+                if not reported:
+                    context.results.add_result(
+                        ResultStatus.NOT_APPLICABLE, f"{name}: nothing to observe"
+                    )
+                if reported <= {ResultStatus.NOT_APPLICABLE.value}:
+                    names.remove(name)
+        return {
+            "devices": {name: {"operator": self.DEFAULT_OPERATOR} for name in names}
+        }
+
+    def _operator_for(
+        self, parameters: OperatorVolatileParameters, device_name: str
+    ) -> str:
+        """Return the learned operator, or the default for an unlearned device."""
+        device_params = parameters["devices"].get(device_name)
+        return device_params["operator"] if device_params else self.DEFAULT_OPERATOR
 
     def passes_comparison(
         self,
@@ -578,10 +609,7 @@ class OperatorVolatileLearningTestCase(
         always passes. Any other value is delegated to
         :func:`apply_operator`.
         """
-        device_params = parameters["devices"].get(observation.device)
-        if device_params is None:
-            return True
-        operator = device_params["operator"]
+        operator = self._operator_for(parameters, observation.device)
         if operator == _OPERATOR_ANY:
             return True
         return apply_operator(operator, observation.value, prior["value"])
@@ -594,9 +622,8 @@ class OperatorVolatileLearningTestCase(
         prior: dict[str, Any],
         context: Context,
     ) -> bool:
-        """Allow it where every comparison passes: ``"any"`` or no operator."""
-        device_params = parameters["devices"].get(device_name)
-        return device_params is None or device_params["operator"] == _OPERATOR_ANY
+        """Allow it where every comparison passes: under ``"any"``."""
+        return self._operator_for(parameters, device_name) == _OPERATOR_ANY
 
     def build_failure_message(
         self,

@@ -115,7 +115,7 @@ class VerifyBgpNeighborKeepalivesSentIncreasing(OperatorVolatileLearningTestCase
 
 That is the entire job. There are no message constants, no `TypedDict`s, no `check_command_support`, no `gather_state`, and no `compare_state`. The base class provides all of them.
 
-Running it in learning mode saves only the per-device operator, for example `{"devices": {"r1": {"operator": "gte"}}}`. The first execution in a testing run passes with "r1: observations for bgp-neighbor-keepalives-sent recorded (first in this run, no prior to compare against)". A later execution in the same run fails if a neighbor's count drops.
+Running it in learning mode saves the operator for each device that has something to observe, for example `{"devices": {"r1": {"operator": "gte"}}}`. The first execution in a testing run passes with "r1: observations for bgp-neighbor-keepalives-sent recorded (first in this run, no prior to compare against)". A later execution in the same run fails if a neighbor's count drops.
 
 ### Sharing boilerplate across volatile jobs
 
@@ -180,7 +180,7 @@ Skip an observation if the underlying parsed value is missing rather than yieldi
 
 If a series was observed earlier in the run but its device doesn't yield it now, the base class records a FAILED result naming the series, and does so at every later boundary until the series returns. Two cases differ:
 
-- With the `"any"` operator, or for a device missing from the parameter file, the result is INFO, so it doesn't fail the test.
+- With the `"any"` operator, the result is INFO, so it doesn't fail the test.
 - If `gather_observations` recorded an ERRORED result whose message starts with the device name, that device's missing series aren't reported, because its output couldn't be read.
 
 If a scenario removes the object on purpose, set the device's operator to `"any"` in the later variants or leave the job out of those groups, and check the removal with a separate job.
@@ -202,7 +202,7 @@ if not device_observations:
     )
 ```
 
-Use `ResultStatus.FAILED` instead when the observed objects are expected to exist. `gather_observations` runs only in testing mode, so this does not affect learning.
+Use `ResultStatus.FAILED` instead when the observed objects are expected to exist. This fails the learning run too, and keeps the device in the parameter file so that prune does not exclude it.
 
 ## Choosing a comparison operator
 
@@ -217,7 +217,7 @@ The operator lives in the parameter file, one per device:
 }
 ```
 
-In learning mode, the base class writes the class attribute `DEFAULT_OPERATOR` (`"gte"` unless the job overrides it) for every applicable device. Learning does not call `gather_observations`, so it records no observations and no series identity. In testing mode, the base class loads the file and applies each device's operator to that device's observations.
+In learning mode, the base class writes the class attribute `DEFAULT_OPERATOR` (`"gte"` unless the job overrides it) for every applicable device that `gather_observations` yields an observation for. A device without one is recorded as `NOT_APPLICABLE`, so that [prune](../reference/prune.md) can exclude it. Learning records no observations and no series identity. In testing mode, the base class loads the file and applies each device's operator to that device's observations.
 
 The default operator for most volatile attributes is `gte` (greater than or equal to) - counters increment, uptimes grow, table versions advance. Override `DEFAULT_OPERATOR` on the job class only when a different direction is the normal case for the attribute.
 
@@ -231,7 +231,7 @@ The supported operators are:
 | `lte`    | `current <= prior`                         |
 | `any`    | always (the observation is still recorded) |
 
-A device that is missing from the parameter file always passes. Any other operator value raises `ValueError`, and the test ERRORs.
+A device that is missing from the parameter file, such as one that had nothing to observe when learning, uses `DEFAULT_OPERATOR`. Any other operator value raises `ValueError`, and the test ERRORs.
 
 To use a different operator for one phase boundary, create a post-change variant with [Parameter Reconciliation](../reference/reconcile.md), then hand-edit `devices.<device>.operator` in the variant's copied parameter file. For example, a scenario that resets BGP sessions on `r1` sets `r1` to `lt` (the post-change uptime is *less than* the pre-change uptime). Do not re-learn the variant: re-learning overwrites every device's operator with `DEFAULT_OPERATOR` again.
 
