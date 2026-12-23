@@ -4,6 +4,12 @@ All notable changes to Huginn are documented in this file.
 
 <!-- towncrier release notes start -->
 
+## 0.11.1 - 2026-12-22
+
+### Fixed
+
+- Read durations that abbreviate their units, such as the `0 days 01 hrs 10 min 31 sec` uptime on Cisco SD-WAN controllers. Only the days were counted, so an uptime check missed a reboot within the same day.
+
 ## 0.11.0 - 2026-12-22
 
 ### Added
@@ -39,7 +45,6 @@ All notable changes to Huginn are documented in this file.
 ### Internal
 
 - Standardized the documentation style guide across Huginn and Muninn.
-
 
 ## 0.10.1 - 2026-12-16
 
