@@ -618,9 +618,122 @@ def test_operator_gather_state_returns_default_operator(tmp_path: Path) -> None:
     assert result == {"devices": {"R1": {"operator": "lt"}}}
 
 
+def _learn(
+    tmp_path: Path,
+    observed: list[str],
+    *,
+    recorded: tuple[ResultStatus, str] | None = None,
+) -> tuple[ResultCollector, dict[str, Any] | None]:
+    """Learn from R1 and R2, of which only ``observed`` have data.
+
+    Returns the results and the saved parameters.
+    """
+    import asyncio
+
+    base = _make_operator_job(
+        planned=[
+            Observation(device=n, series_key="k", value=1, raw="1") for n in observed
+        ]
+    )
+
+    class _Job(base):  # ty: ignore[unsupported-base]
+        async def gather_observations(self, context: Context) -> Iterable[Observation]:
+            if recorded is not None:
+                context.results.add_result(*recorded)
+            return await super().gather_observations(context)
+
+    ctx = cast(
+        Any, _make_context(tmp_path, targets=[_FakeDevice("R1"), _FakeDevice("R2")])
+    )
+    ctx.mode = ExecutionMode.LEARNING
+    ctx.results = ResultCollector()
+    ctx.broker = _SupportedBroker()
+    ctx.parameters = _SavedParameters()
+    asyncio.run(_Job().test(ctx))
+    return ctx.results, ctx.parameters.payload
+
+
+def test_learning_leaves_out_devices_with_nothing_to_observe(tmp_path: Path) -> None:
+    """Prune can only remove what learning reports as not applicable."""
+    results, saved = _learn(tmp_path, ["R1"])
+    assert saved == {"devices": {"R1": {"operator": "gte"}}}
+    assert set(results.not_applicable_devices) == {"R2"}
+    assert results.derive_status() == ResultStatus.PASSED
+
+
+@pytest.mark.parametrize(
+    "recorded", [None, (ResultStatus.NOT_APPLICABLE, "R1: no peers")]
+)
+def test_learning_with_nothing_to_observe_is_not_applicable(
+    tmp_path: Path, recorded: tuple[ResultStatus, str] | None
+) -> None:
+    """The job's own reason is kept, and isn't reported twice."""
+    results, saved = _learn(tmp_path, [], recorded=recorded)
+    assert saved == {"devices": {}}
+    assert results.derive_status() == ResultStatus.NOT_APPLICABLE
+    assert len([c for c in results.checks if c.message.startswith("R1")]) == 1
+    if recorded is not None:
+        assert results.not_applicable_devices["R1"] == "no peers"
+
+
+def test_learning_keeps_a_device_the_job_failed(tmp_path: Path) -> None:
+    """A job that expects data fails without it; that must not be pruned."""
+    results, saved = _learn(
+        tmp_path, ["R1"], recorded=(ResultStatus.FAILED, "R2: no peers")
+    )
+    assert saved == {"devices": {"R1": {"operator": "gte"}, "R2": {"operator": "gte"}}}
+    assert results.not_applicable_devices == {}
+    assert results.derive_status() == ResultStatus.FAILED
+
+
+def test_learning_saves_nothing_when_a_device_is_unreadable(tmp_path: Path) -> None:
+    """Unreadable output doesn't show that there is nothing to observe."""
+    results, saved = _learn(
+        tmp_path, ["R1"], recorded=(ResultStatus.ERRORED, "R2: can't parse")
+    )
+    assert saved is None
+    assert results.derive_status() == ResultStatus.ERRORED
+
+
+@pytest.mark.parametrize("observed", [[("R1", "k", 0)], []], ids=["lower", "gone"])
+def test_unlearned_device_uses_the_default_operator(
+    tmp_path: Path, observed: list[tuple[str, str, int]]
+) -> None:
+    """A device that had nothing to observe when learning is still compared."""
+    import asyncio
+
+    for planned in ([("R1", "k", 1)], observed):
+        job = _make_operator_job(
+            planned=[
+                Observation(device=d, series_key=k, value=v, raw=str(v))
+                for d, k, v in planned
+            ]
+        )()
+        ctx = cast(Any, _make_context(tmp_path))
+        ctx.results = ResultCollector()
+        parameters: Any = {"devices": {}}
+        asyncio.run(
+            job.compare_state(expected=parameters, current=parameters, context=ctx)
+        )
+    assert ctx.results.derive_status() == ResultStatus.FAILED
+
+
 @dataclass(frozen=True)
 class _FakeCommandResult:
     output: str
+
+
+class _SupportedBroker:
+    async def execute(self, device: _FakeDevice, command: str) -> _FakeCommandResult:
+        return _FakeCommandResult(output="ok")
+
+
+@dataclass
+class _SavedParameters:
+    payload: dict[str, Any] | None = None
+
+    async def save(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
 
 
 @dataclass

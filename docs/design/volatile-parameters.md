@@ -217,7 +217,7 @@ Two volatile base classes are exported from `huginn`:
   common single-operator pattern. Fixes the parameter schema to a
   per-device operator, `{"devices": {<device>: {"operator": str}}}`
   (`OperatorVolatileParameters`), learns `DEFAULT_OPERATOR` (`"gte"`)
-  for each device, provides command-based applicability checking,
+  for each device that has something to observe, provides command-based applicability checking,
   operator comparison via `apply_operator`, and an `"any"` operator
   that records observations in the chain but always passes. Subclasses
   declare `SERIES_PREFIX` and `command`, then implement
