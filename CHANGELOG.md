@@ -4,6 +4,13 @@ All notable changes to Huginn are documented in this file.
 
 <!-- towncrier release notes start -->
 
+## 0.11.2 - 2026-12-24
+
+### Fixed
+
+- Learning now runs `gather_observations()` for operator-based volatile checks and reports a device with nothing to observe as not applicable, so `huginn prune` can remove it. Such checks used to pass learning on every device that accepted the command. In testing, a device missing from the learned parameters is compared with the check's default operator instead of always passing. ([#424](https://github.com/ChartinoLabs/Huginn/pull/424))
+
+
 ## 0.11.1 - 2026-12-22
 
 ### Fixed
