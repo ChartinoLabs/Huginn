@@ -64,7 +64,7 @@ dev = [
     "pytest-cov==7.1.0",
     "ruff==0.17.7",
     "towncrier==26.9.0",
-    "ty==1.4.0",
+    "ty==1.5.0",
     "xmlschema==4.3.2",
 ]
 docs = [
