@@ -70,7 +70,7 @@ dev = [
 docs = [
     "mdformat==1.0.0",
     "mdformat-gfm==1.0.0",
-    "mkdocs-material==9.8.2",
+    "mkdocs-material==9.8.3",
 ]
 
 [tool.pytest.ini_options]
